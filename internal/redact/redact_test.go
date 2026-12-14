@@ -10,7 +10,7 @@ func TestTerminal(t *testing.T) {
 		"osc-st\x1b]8;;http://x\x1b\\link": "osc-stlink",
 		"bell\x07 null\x00 del\x7f":        "bell null del",
 		"c1\u009bcsi":                      "c1csi",
-		"bidi\u202eevil\u2066x":                      "bidievilx",
+		"bidi\u202eevil\u2066x":            "bidievilx",
 		"tab\tok":                          "tab\tok",
 		"bad\xffutf8":                      "bad�utf8",
 		"trailing esc\x1b":                 "trailing esc",

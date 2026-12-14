@@ -56,6 +56,11 @@ type DelegateRequest struct {
 	Model     string
 	Diff      string
 	Facts     []string
+	ParentID  string
+	// Deny withholds paths by project policy; MaxFileBytes narrows the per-file cap.
+	Deny         func(rel string) bool
+	MaxFileBytes int
+	ExpectPlan   string
 }
 
 // Prepared is a validated request with its frozen packet and billing verdict,
@@ -93,15 +98,19 @@ func (c *Controller) Prepare(ctx context.Context, req DelegateRequest) (*Prepare
 	if req.Timeout <= 0 {
 		req.Timeout = 10 * time.Minute
 	}
+	limits := packet.DefaultLimits
+	if req.MaxFileBytes > 0 && req.MaxFileBytes < limits.MaxFileBytes {
+		limits.MaxFileBytes = req.MaxFileBytes
+	}
 	pkt, err := packet.Build(packet.Request{
 		Root: req.Root, Paths: req.Paths, Objective: req.Objective, Kind: req.Kind,
-		Diff: req.Diff, Facts: req.Facts,
+		Diff: req.Diff, Facts: req.Facts, Deny: req.Deny, Limits: limits,
 		Constraints: []string{"Read-only: propose changes, never apply them.", "Use only the excerpts provided."},
 	})
 	if err != nil {
 		return nil, err
 	}
-	v := a.Preflight(ctx, c.Env, c.Profile)
+	v := a.Preflight(ctx, provider.PreflightRequest{Env: c.Env, Profile: c.Profile, ExpectPlan: req.ExpectPlan})
 	p := &Prepared{Request: req, Agent: a, Packet: pkt, Verdict: v}
 	p.Notes = disclosure(req.To, req.Profile)
 	return p, nil

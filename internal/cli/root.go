@@ -11,13 +11,17 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/spf13/cobra"
 
+	"fusion/internal/config"
 	"fusion/internal/controller"
 	"fusion/internal/policy"
 	"fusion/internal/provider"
 	"fusion/internal/provider/claude"
+	"fusion/internal/provider/codex"
+	"fusion/internal/store"
 )
 
 // Exit codes.
@@ -52,23 +56,74 @@ type App struct {
 	Env     []string
 	JSON    bool
 	NoColor bool
-	// NewController is replaceable in tests.
-	NewController func(env []string, profile policy.Profile) *controller.Controller
+	// Agents is replaceable in tests; default registers the production adapters.
+	Agents func(cfg config.Config) []provider.Agent
 }
 
-// DefaultController registers the production adapters.
-func DefaultController(env []string, profile policy.Profile) *controller.Controller {
-	return controller.New(env, profile, agents()...)
+// DefaultAgents registers the production adapters.
+func (app *App) defaultAgents(cfg config.Config) []provider.Agent {
+	cx := codex.New(app.Version)
+	cx.AllowCredits = cfg.AllowCodexCredits && policy.Profile(cfg.Profile) == policy.Metered
+	return []provider.Agent{claude.New(), cx}
 }
 
-func agents() []provider.Agent {
-	return []provider.Agent{claude.New()}
+func (app *App) controller(cfg config.Config) *controller.Controller {
+	agents := app.Agents
+	if agents == nil {
+		agents = app.defaultAgents
+	}
+	return controller.New(app.Env, policy.Profile(cfg.Profile), agents(cfg)...)
+}
+
+func (app *App) loadConfig() (config.Config, error) {
+	c, err := config.Load()
+	if err != nil {
+		return c, exitf(ExitUsage, "%v", err)
+	}
+	return c, nil
+}
+
+// service opens the store and builds a task service. Close it with the returned func.
+func (app *App) service(ctl *controller.Controller, maxWorkers int) (*controller.Service, func(), error) {
+	path, err := store.DefaultPath()
+	if err != nil {
+		return nil, nil, err
+	}
+	st, err := store.Open(path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open state database %s: %w", path, err)
+	}
+	svc, recovered, err := controller.NewService(ctl, st, maxWorkers)
+	if err != nil {
+		_ = st.Close()
+		return nil, nil, err
+	}
+	for _, id := range recovered {
+		fmt.Fprintf(app.Stderr, "note: task %s was interrupted (its fusion process is gone); nothing was replayed\n", id)
+	}
+	return svc, func() { svc.Shutdown(10e9); _ = st.Close() }, nil
+}
+
+// syncWriter serializes writes from concurrent goroutines (event streaming
+// and the command's own output).
+type syncWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (s *syncWriter) Write(b []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.Write(b)
 }
 
 // NewRoot builds the command tree.
 func NewRoot(app *App) *cobra.Command {
-	if app.NewController == nil {
-		app.NewController = DefaultController
+	if _, ok := app.Stderr.(*syncWriter); !ok {
+		app.Stderr = &syncWriter{w: app.Stderr}
+	}
+	if _, ok := app.Stdout.(*syncWriter); !ok {
+		app.Stdout = &syncWriter{w: app.Stdout}
 	}
 	root := &cobra.Command{
 		Use:           "fusion",
@@ -81,7 +136,8 @@ func NewRoot(app *App) *cobra.Command {
 	root.SetErr(app.Stderr)
 	root.PersistentFlags().BoolVar(&app.JSON, "json", false, "machine-readable JSON output on stdout")
 	root.PersistentFlags().BoolVar(&app.NoColor, "no-color", os.Getenv("NO_COLOR") != "", "disable color")
-	root.AddCommand(newVersionCmd(app), newDoctorCmd(app), newDelegateCmd(app))
+	root.AddCommand(newVersionCmd(app), newDoctorCmd(app), newDelegateCmd(app), newTasksCmd(app), newCancelCmd(app),
+		newProvidersCmd(app), newPlanCmd(app), newTrustCmd(app), newSetupCmd(app), newMCPCmd(app))
 	return root
 }
 
@@ -106,7 +162,8 @@ func writeJSON(w io.Writer, v any) error {
 	return enc.Encode(v)
 }
 
-// projectRoot returns the git top-level of dir, or dir itself outside git.
+// projectRoot returns the git top-level of dir, or dir itself outside git,
+// with symlinks resolved.
 func projectRoot(dir string) (string, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
@@ -114,7 +171,10 @@ func projectRoot(dir string) (string, error) {
 	}
 	out, err := exec.Command("git", "-C", abs, "rev-parse", "--show-toplevel").Output()
 	if err == nil {
-		return strings.TrimSpace(string(out)), nil
+		abs = strings.TrimSpace(string(out))
+	}
+	if r, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = r
 	}
 	return abs, nil
 }

@@ -208,3 +208,27 @@ The spec's §12 file names collide with this brief's names on macOS's case-insen
 | `docs/plan.md` | `docs/PLAN.md` |
 | `docs/decision.md` | `docs/DECISIONS.md` |
 | `docs/feasibility.md` | `docs/research/feasibility.md` |
+
+---
+
+## ADR-014: MCP approvals stay native; trust is out-of-band; Codex read-only tools are pre-approved
+
+**Context.** In the M2 live proof:
+- Codex 0.177.3 requires approval for every MCP tool call. Under `approval_policy="never"` the call fails ("MCP tool call requires approval, but approval policy is never").
+- Codex's per-server and per-tool `approval_mode` accepts `auto | prompt | writes | approve`. This was verified locally from the config-parse error message.
+- `codex exec --trust` would persist project trust into `~/.codex/config.toml`, which is a global config edit.
+- Claude Code loads project `.mcp.json` in `-p` mode, and its tool permissions decide MCP calls.
+
+**Options.**
+1. Auto-approve all Fusion tools.
+2. Leave everything on prompt.
+3. Pre-approve only the read-only tools (`fusion_status`, `fusion_tasks`, `fusion_cancel`), and keep `fusion_delegate`, which sends code to another provider, on the host's native approval. Trust is granted out-of-band by `fusion trust`.
+
+**Decision.** Option 3.
+- `fusion setup --write` writes `[mcp_servers.fusion.tools.<tool>] approval_mode = "approve"` for the three read-only tools only.
+- Headless automation that needs unattended delegation must opt in per invocation (`-c 'mcp_servers.fusion.tools.fusion_delegate.approval_mode="approve"'`) or via Claude's `--allowedTools mcp__fusion__fusion_delegate`. That is the user's explicit choice.
+- Fusion never runs `codex exec --trust`.
+
+**Consequences.**
+- Interactive users see one native approval per delegation in Codex, and in Claude Code unless the tool is allowed. That approval is the "preview before sharing" moment; the tool result also carries the packet manifest.
+- Two independent gates must both pass: the user's out-of-band `fusion trust`, and the host's approval.

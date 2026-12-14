@@ -13,20 +13,14 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"fusion/internal/config"
 	"fusion/internal/controller"
 	"fusion/internal/findings"
 	"fusion/internal/policy"
 	"fusion/internal/provider"
 	"fusion/internal/redact"
+	"fusion/internal/task"
 )
-
-type delegateOutput struct {
-	Packet  any                `json:"packet"`
-	Verdict policy.Verdict     `json:"verdict"`
-	Result  findings.Result    `json:"result"`
-	Run     provider.RunResult `json:"run"`
-	Receipt map[string]any     `json:"receipt"`
-}
 
 func newDelegateCmd(app *App) *cobra.Command {
 	var (
@@ -43,7 +37,7 @@ func newDelegateCmd(app *App) *cobra.Command {
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !readOnly {
-				return exitf(ExitUsage, "only read-only delegation is available: pass --read-only (write delegation needs a worktree; see `fusion help delegate`)")
+				return exitf(ExitUsage, "only read-only delegation is available: pass --read-only")
 			}
 			if root == "" {
 				var err error
@@ -51,13 +45,29 @@ func newDelegateCmd(app *App) *cobra.Command {
 					return exitf(ExitUsage, "cannot determine project root: %v", err)
 				}
 			}
+			cfg, err := app.loadConfig()
+			if err != nil {
+				return err
+			}
+			eff, err := config.Resolve(cfg, root)
+			if err != nil {
+				return exitf(ExitUsage, "%v", err)
+			}
+			if m, found, _ := config.LoadManifest(root); found && len(m.Allow) > 0 && !containsStr(m.Allow, to) {
+				return &controller.BlockedError{Verdict: policy.Block("", policy.BillingUnknown, "project fusion.toml does not allow destination "+to, "")}
+			}
+			if profile == "" {
+				profile = eff.WorkerProfile
+			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			ctl := app.NewController(app.Env, policy.SubscriptionOnly)
-			prep, err := ctl.Prepare(ctx, controller.DelegateRequest{
+			ctl := app.controller(cfg)
+			req := controller.DelegateRequest{
 				From: from, To: to, Root: root, Paths: files, Objective: args[0],
 				Profile: provider.WorkerProfile(profile), Timeout: timeout, Model: model,
-			})
+				Deny: eff.Denied, MaxFileBytes: eff.MaxFileBytes, ExpectPlan: expectPlan(eff, to),
+			}
+			prep, err := ctl.Prepare(ctx, req)
 			if err != nil {
 				return exitf(ExitUsage, "%v", err)
 			}
@@ -83,34 +93,31 @@ func newDelegateCmd(app *App) *cobra.Command {
 					return exitf(ExitCancelled, "not sent")
 				}
 			}
-			sink := func(e provider.Event) {
+			svc, closeSvc, err := app.service(ctl, cfg.MaxWorkers)
+			if err != nil {
+				return err
+			}
+			defer closeSvc()
+			svc.OnEvent = func(_ string, e provider.Event) {
 				fmt.Fprintf(app.Stderr, "  [%s] %s %s\n", e.At.Format("15:04:05"), e.Kind, redact.OneLine(e.Text, 200))
 			}
-			out, err := ctl.Execute(ctx, prep, sink)
+			res, err := svc.Submit(context.WithoutCancel(ctx), req, "")
 			if err != nil {
-				if errors.Is(ctx.Err(), context.Canceled) {
-					return &ExitError{Code: ExitCancelled, Err: fmt.Errorf("cancelled; worker stopped")}
+				if errors.Is(err, controller.ErrEmptyPacket) {
+					return exitf(ExitUsage, "%v", err)
 				}
 				return err
 			}
-			receipt := map[string]any{
-				"agent": to, "route": out.Run.Billing.Route, "model": out.Run.Model,
-				"api_key_source": out.Run.Billing.APIKeySource, "overage": out.Run.Billing.Overage,
-				"packet_digest": prep.Packet.Digest, "files_sent": len(prep.Packet.Files),
-				"files_touched": 0, "tool_approvals": "none (read-only worker)",
-				"duration": out.Run.Duration.Round(time.Millisecond).String(), "usage": out.Run.Usage,
-				"quota_windows": out.Run.Billing.Windows,
+			if res.Existed {
+				fmt.Fprintf(app.Stderr, "note: identical request already exists as task %s (%s)\n", res.Task.ID, res.Task.State)
+			} else {
+				fmt.Fprintf(app.Stderr, "task %s submitted\n", res.Task.ID)
 			}
-			if app.JSON {
-				return writeJSON(app.Stdout, delegateOutput{Packet: prep.Packet, Verdict: prep.Verdict, Result: out.Result, Run: out.Run, Receipt: receipt})
+			t, err := waitTask(ctx, svc, res.Task.ID, app)
+			if err != nil {
+				return err
 			}
-			fmt.Fprint(app.Stdout, findings.Render(out.Result))
-			fmt.Fprintf(app.Stdout, "\nreceipt: agent=%s route=%s model=%s apiKeySource=%s overage=%s packet=%s duration=%s files_touched=0\n",
-				to, out.Run.Billing.Route, out.Run.Model, out.Run.Billing.APIKeySource, orUnknown(out.Run.Billing.Overage), prep.Packet.Digest[:12], receipt["duration"])
-			for _, w := range out.Run.Billing.Windows {
-				fmt.Fprintf(app.Stdout, "quota: %s %.0f%% used (provider-reported)\n", w.Name, w.UsedPercent)
-			}
-			return nil
+			return reportTask(app, t, prep)
 		},
 	}
 	f := cmd.Flags()
@@ -123,9 +130,86 @@ func newDelegateCmd(app *App) *cobra.Command {
 	f.BoolVar(&preview, "preview", false, "show what would be sent and the billing verdict, then exit (no inference)")
 	f.DurationVar(&timeout, "timeout", 10*time.Minute, "worker deadline")
 	f.StringVar(&model, "model", "", "model override passed to the worker CLI")
-	f.StringVar(&profile, "profile", string(provider.Isolated), "worker profile: isolated | native-readonly")
+	f.StringVar(&profile, "profile", "", "worker profile: isolated | native-readonly (default from trust config, else isolated)")
 	_ = cmd.MarkFlagRequired("to")
 	return cmd
+}
+
+func expectPlan(eff config.Effective, to string) string {
+	if to == "claude" {
+		return eff.ClaudePlan
+	}
+	return ""
+}
+
+func containsStr(xs []string, x string) bool {
+	for _, y := range xs {
+		if y == x {
+			return true
+		}
+	}
+	return false
+}
+
+// waitTask waits for a terminal-ish state; Ctrl-C cancels the task.
+func waitTask(ctx context.Context, svc *controller.Service, id string, app *App) (task.Task, error) {
+	for {
+		t, err := svc.Wait(ctx, id, time.Hour)
+		if ctx.Err() != nil {
+			fmt.Fprintln(app.Stderr, "cancelling…")
+			if _, cerr := svc.Cancel(context.Background(), id); cerr != nil {
+				return t, cerr
+			}
+			t, _ = svc.Wait(context.Background(), id, 10*time.Second)
+			return t, &ExitError{Code: ExitCancelled, Err: fmt.Errorf("task %s %s; worker stopped", id, t.State)}
+		}
+		if err != nil {
+			return t, err
+		}
+		if t.State != task.Queued && t.State != task.Running {
+			return t, nil
+		}
+	}
+}
+
+func reportTask(app *App, t task.Task, prep *controller.Prepared) error {
+	r, run := controller.Decoded(t)
+	if app.JSON {
+		out := map[string]any{"task": t, "result": r, "run": run}
+		if prep != nil {
+			out["packet"] = prep.Packet
+			out["verdict"] = prep.Verdict
+		}
+		if err := writeJSON(app.Stdout, out); err != nil {
+			return err
+		}
+	} else if t.State == task.Completed && r != nil {
+		fmt.Fprint(app.Stdout, findings.Render(*r))
+		if run != nil {
+			fmt.Fprintf(app.Stdout, "\nreceipt: task=%s agent=%s route=%s model=%s apiKeySource=%s overage=%s packet=%s duration=%s files_touched=0\n",
+				t.ID, t.To, run.Billing.Route, orUnknown(run.Model), orUnknown(run.Billing.APIKeySource), orUnknown(run.Billing.Overage), t.PacketDigest[:12], run.Duration.Round(time.Millisecond))
+			for _, w := range run.Billing.Windows {
+				fmt.Fprintf(app.Stdout, "quota: %s %.0f%% used (provider-reported)\n", w.Name, w.UsedPercent)
+			}
+		}
+	}
+	switch t.State {
+	case task.Completed:
+		return nil
+	case task.Cancelled:
+		return &ExitError{Code: ExitCancelled, Err: fmt.Errorf("task %s cancelled", t.ID)}
+	case task.Failed:
+		if t.ErrorClass == "policy_blocked" {
+			return &ExitError{Code: ExitBlocked, Err: fmt.Errorf("task %s blocked: %s", t.ID, t.Reason)}
+		}
+		return &ExitError{Code: ExitProvider, Err: fmt.Errorf("task %s failed (%s): %s", t.ID, t.ErrorClass, t.Reason)}
+	default:
+		msg := fmt.Sprintf("task %s %s (%s): %s", t.ID, t.State, t.ErrorClass, t.Reason)
+		if !t.RetryAfter.IsZero() {
+			msg += "; retry after " + t.RetryAfter.Local().Format(time.RFC3339)
+		}
+		return &ExitError{Code: ExitProvider, Err: errors.New(msg)}
+	}
 }
 
 func printPreview(app *App, p *controller.Prepared) {

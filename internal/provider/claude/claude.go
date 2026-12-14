@@ -94,7 +94,8 @@ func (a *Agent) Discover(ctx context.Context) provider.Discovery {
 }
 
 // Preflight verifies (without inference) that a run would use the subscription.
-func (a *Agent) Preflight(ctx context.Context, env []string, profile policy.Profile) policy.Verdict {
+func (a *Agent) Preflight(ctx context.Context, req provider.PreflightRequest) policy.Verdict {
+	env, profile := req.Env, req.Profile
 	if !policy.ProfileAllows(profile, policy.BillingSubscription) {
 		return policy.Block(RouteID, policy.BillingSubscription, "profile "+string(profile)+" does not allow subscription routes", "")
 	}
@@ -118,6 +119,11 @@ func (a *Agent) Preflight(ctx context.Context, env []string, profile policy.Prof
 		return policy.Block(RouteID, policy.BillingUnknown,
 			fmt.Sprintf("Claude Code auth is %q via %q, not a claude.ai subscription", st.AuthMethod, st.APIProvider),
 			"log in with your Claude subscription, or use the metered profile deliberately")
+	}
+	if req.ExpectPlan != "" && st.SubscriptionType != req.ExpectPlan {
+		return policy.Block(RouteID, policy.BillingUnknown,
+			fmt.Sprintf("Claude plan changed from %q (recorded at trust time) to %q", req.ExpectPlan, st.SubscriptionType),
+			"re-run `fusion trust` to accept the new plan")
 	}
 	return policy.Allow(RouteID, policy.BillingSubscription, "claude.ai "+st.SubscriptionType+" login via official CLI")
 }

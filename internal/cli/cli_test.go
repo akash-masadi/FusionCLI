@@ -11,26 +11,42 @@ import (
 	"testing"
 	"time"
 
-	"fusion/internal/controller"
-	"fusion/internal/policy"
+	"fusion/internal/config"
+	"fusion/internal/provider"
 	"fusion/internal/provider/claude"
+	"fusion/internal/provider/codex"
 	"fusion/internal/testutil"
 )
 
 type harness struct {
 	out, err bytes.Buffer
 	rec      string
+	// extra FAKE_* vars for the codex persona (e.g. FAKE_LIMITS=credits)
+	codexVars []string
+}
+
+// isolate points Fusion's state and config at temp dirs for this test.
+func isolate(t *testing.T) {
+	t.Helper()
+	t.Setenv("FUSION_STATE_DIR", t.TempDir())
+	t.Setenv("FUSION_CONFIG_DIR", t.TempDir())
 }
 
 func (h *harness) run(t *testing.T, ctx context.Context, dir string, env []string, scenario string, args ...string) int {
 	t.Helper()
+	if os.Getenv("FUSION_STATE_DIR") == "" {
+		isolate(t)
+	}
 	h.out.Reset()
 	h.err.Reset()
 	h.rec = filepath.Join(t.TempDir(), "rec.jsonl")
-	fake := testutil.FakeAgent(t, "claude", "FAKE_SCENARIO="+scenario, "FAKE_RECORD="+h.rec)
+	fakeClaude := testutil.FakeAgent(t, "claude", "FAKE_SCENARIO="+scenario, "FAKE_RECORD="+h.rec)
+	fakeCodex := testutil.FakeAgent(t, "codex", append([]string{"FAKE_SCENARIO=" + scenario, "FAKE_RECORD=" + h.rec}, h.codexVars...)...)
 	app := &App{Version: "test", Stdout: &h.out, Stderr: &h.err, Env: env,
-		NewController: func(env []string, p policy.Profile) *controller.Controller {
-			return controller.New(env, p, &claude.Agent{BinOverride: fake})
+		Agents: func(cfg config.Config) []provider.Agent {
+			cx := codex.New("test")
+			cx.BinOverride = fakeCodex
+			return []provider.Agent{&claude.Agent{BinOverride: fakeClaude}, cx}
 		}}
 	root := NewRoot(app)
 	root.SetArgs(append([]string{}, args...))
@@ -110,12 +126,19 @@ func TestDelegateJSON(t *testing.T) {
 				VerifiedReference bool   `json:"verified_reference"`
 			} `json:"findings"`
 		} `json:"result"`
-		Receipt map[string]any `json:"receipt"`
+		Run struct {
+			Billing struct {
+				APIKeySource string `json:"api_key_source"`
+			} `json:"billing"`
+		} `json:"run"`
+		Task struct {
+			State string `json:"state"`
+		} `json:"task"`
 	}
 	if err := json.Unmarshal(h.out.Bytes(), &out); err != nil {
 		t.Fatalf("%v\n%s", err, h.out.String())
 	}
-	if len(out.Result.Findings) != 1 || !out.Result.Findings[0].VerifiedReference || out.Receipt["api_key_source"] != "none" {
+	if len(out.Result.Findings) != 1 || !out.Result.Findings[0].VerifiedReference || out.Run.Billing.APIKeySource != "none" || out.Task.State != "completed" {
 		t.Fatalf("%+v", out)
 	}
 }

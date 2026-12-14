@@ -206,25 +206,25 @@ func TestUnavailable(t *testing.T) {
 
 func TestPreflight(t *testing.T) {
 	ok := &Agent{BinOverride: testutil.FakeAgent(t, "claude")}
-	if v := ok.Preflight(context.Background(), testutil.Env(), policy.SubscriptionOnly); !v.Allowed || v.Billing != policy.BillingSubscription {
+	if v := ok.Preflight(context.Background(), provider.PreflightRequest{Env: testutil.Env(), Profile: policy.SubscriptionOnly}); !v.Allowed || v.Billing != policy.BillingSubscription {
 		t.Fatalf("%+v", v)
 	}
-	if v := ok.Preflight(context.Background(), testutil.Env("ANTHROPIC_API_KEY=sk-x"), policy.SubscriptionOnly); v.Allowed || !strings.Contains(v.Reason, "ANTHROPIC_API_KEY") || strings.Contains(v.Reason, "sk-x") {
+	if v := ok.Preflight(context.Background(), provider.PreflightRequest{Env: testutil.Env("ANTHROPIC_API_KEY=sk-x"), Profile: policy.SubscriptionOnly}); v.Allowed || !strings.Contains(v.Reason, "ANTHROPIC_API_KEY") || strings.Contains(v.Reason, "sk-x") {
 		t.Fatalf("%+v", v)
 	}
-	if v := ok.Preflight(context.Background(), testutil.Env(), policy.LocalOnly); v.Allowed {
+	if v := ok.Preflight(context.Background(), provider.PreflightRequest{Env: testutil.Env(), Profile: policy.LocalOnly}); v.Allowed {
 		t.Fatalf("%+v", v)
 	}
 	apikey := &Agent{BinOverride: testutil.FakeAgent(t, "claude", "FAKE_AUTH=apikey")}
-	if v := apikey.Preflight(context.Background(), testutil.Env(), policy.SubscriptionOnly); v.Allowed {
+	if v := apikey.Preflight(context.Background(), provider.PreflightRequest{Env: testutil.Env(), Profile: policy.SubscriptionOnly}); v.Allowed {
 		t.Fatalf("%+v", v)
 	}
 	out := &Agent{BinOverride: testutil.FakeAgent(t, "claude", "FAKE_AUTH=loggedout")}
-	if v := out.Preflight(context.Background(), testutil.Env(), policy.SubscriptionOnly); v.Allowed || !strings.Contains(v.Reason, "not logged in") {
+	if v := out.Preflight(context.Background(), provider.PreflightRequest{Env: testutil.Env(), Profile: policy.SubscriptionOnly}); v.Allowed || !strings.Contains(v.Reason, "not logged in") {
 		t.Fatalf("%+v", v)
 	}
 	missing := &Agent{BinOverride: "/nonexistent/claude"}
-	if v := missing.Preflight(context.Background(), testutil.Env(), policy.SubscriptionOnly); v.Allowed {
+	if v := missing.Preflight(context.Background(), provider.PreflightRequest{Env: testutil.Env(), Profile: policy.SubscriptionOnly}); v.Allowed {
 		t.Fatalf("%+v", v)
 	}
 }

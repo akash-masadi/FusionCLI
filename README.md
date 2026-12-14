@@ -6,12 +6,21 @@ Fusion is local orchestration, not offline inference. Requests still go to Anthr
 
 ## Status
 
-Early development (see [docs/PROGRESS.md](docs/PROGRESS.md)). Working now:
+Early development (see [docs/PROGRESS.md](docs/PROGRESS.md)). Working and verified live in both directions:
 
-- `fusion doctor [--offline]`: shows installed clients, login state and billing overrides (names only). It never runs inference.
-- `fusion delegate --to claude --read-only …`: runs a Claude review on your subscription, streams progress, and returns verified findings.
+| Command | What it does |
+|---|---|
+| `fusion doctor [--offline]` | Installed clients, login state, Codex plan and limits, billing overrides (names only), trust. Never runs inference. |
+| `fusion delegate --to claude\|codex --read-only --file F… "objective"` | Runs one bounded review on your subscription, streams progress and returns verified findings. |
+| `fusion setup [--write\|--remove]` | Registers `fusion mcp` in this project's `.mcp.json` and `.codex/config.toml` (never global config). |
+| `fusion trust --allow claude,codex` | Lets agents in this project delegate through MCP. Only a human can run this. |
+| `fusion plan --dry-run …` | Shows the route Fusion would choose, why, and exactly what would be sent. |
+| `fusion tasks [show <id>]`, `fusion cancel <id>` | Durable task history with execution receipts; cancel from any terminal. |
+| `fusion providers --capabilities` | Evidence-graded capability matrix; lists routes that aren't implemented, with the reason. |
 
-Codex as a worker, the MCP bridge for in-session delegation, durable tasks and handoff are next.
+Inside Claude Code or Codex, the lead calls the `fusion_delegate` tool, gets findings back, verifies them and makes the edit itself.
+
+Checkpoint, handoff and resume, debate, review against a base branch, and worktrees are next.
 
 ## Install (from source)
 
@@ -24,9 +33,11 @@ fusion doctor --offline
 
 ## Quick start
 
+From the shell:
+
 ```
 cd your-repo
-fusion delegate --to claude --read-only --preview \
+fusion delegate --to codex --read-only --preview \
   --file src/paginate.js --file test/paginate.test.js "Find the failing boundary"
 ```
 
@@ -36,6 +47,16 @@ The preview shows:
 - every file that was withheld, and why (secrets, `.env`, keys, symlinks, ignored files, traversal).
 
 Drop `--preview` to send the packet. You'll be asked to confirm, or you can pass `--yes`.
+
+From inside your agent session:
+
+```
+fusion setup --write                 # project-local MCP registration for both CLIs
+fusion trust --allow claude,codex    # allow MCP-initiated delegation in this project
+claude                               # then: "ask codex via fusion_delegate to review src/paginate.js"
+```
+
+Claude Code asks you to approve the project MCP server once. Codex asks before each `fusion_delegate` call, because that call sends code to another provider. Status, task and cancel calls are pre-approved.
 
 ## Safety model (short)
 
@@ -61,7 +82,8 @@ Exit codes: 0 ok, 1 failure, 2 usage, 3 blocked by policy, 4 provider error, 5 c
 
 ```
 rm ~/.local/bin/fusion
-rm -rf ~/.config/fusion ~/.local/state/fusion   # once later milestones create them
+fusion setup --remove                            # in each project you set up
+rm -rf ~/.config/fusion ~/.local/state/fusion    # trust config and task history
 ```
 
 Fusion never edits the global configuration of Claude Code or Codex.

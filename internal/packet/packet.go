@@ -69,6 +69,8 @@ type Request struct {
 	Facts       []string
 	Diff        string
 	Limits      Limits
+	// Deny, if set, withholds additional relative paths (project policy).
+	Deny func(rel string) bool
 }
 
 // ErrEmptyObjective is returned when no objective is supplied.
@@ -111,6 +113,10 @@ func Build(req Request) (*Packet, error) {
 		rel, start, end, perr := parseSelector(raw)
 		if perr != nil {
 			p.Omitted = append(p.Omitted, Omitted{Path: raw, Reason: perr.Error()})
+			continue
+		}
+		if req.Deny != nil && req.Deny(rel) {
+			p.Omitted = append(p.Omitted, Omitted{Path: rel, Reason: "denied by project policy (fusion.toml deny_paths)"})
 			continue
 		}
 		key := fmt.Sprintf("%s:%d-%d", rel, start, end)

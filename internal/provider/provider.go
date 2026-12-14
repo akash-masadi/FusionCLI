@@ -148,12 +148,21 @@ type Capability struct {
 	Note   string `json:"note,omitempty"`
 }
 
+// PreflightRequest carries what a non-inference billing check needs.
+type PreflightRequest struct {
+	Env     []string
+	Profile policy.Profile
+	// ExpectPlan, if set, must equal the plan reported by the provider
+	// (recorded at `fusion trust` time); a change blocks the run.
+	ExpectPlan string
+}
+
 // Agent is a native coding agent driven headlessly as a worker.
 type Agent interface {
 	ID() string
 	Route() string
 	Discover(ctx context.Context) Discovery
-	Preflight(ctx context.Context, env []string, profile policy.Profile) policy.Verdict
+	Preflight(ctx context.Context, req PreflightRequest) policy.Verdict
 	Run(ctx context.Context, req RunRequest, sink EventSink) (RunResult, error)
 	Capabilities() []Capability
 }

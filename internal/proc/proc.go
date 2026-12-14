@@ -25,6 +25,9 @@ type Spec struct {
 	Dir   string
 	Env   []string
 	Stdin []byte
+	// Interactive keeps stdin open as a pipe (see Process.Stdin) instead of
+	// writing Stdin bytes and closing.
+	Interactive bool
 }
 
 // Process is a running child in its own process group.
@@ -37,6 +40,7 @@ type Process struct {
 	pgid    int
 	stopMu  sync.Mutex
 	stopped bool
+	stdin   io.WriteCloser
 }
 
 // ErrLineTooLong is reported when a single stdout line exceeds the limit.
@@ -60,7 +64,17 @@ func Start(spec Spec) (*Process, error) {
 	if cmd.Env == nil {
 		cmd.Env = []string{}
 	}
-	cmd.Stdin = bytes.NewReader(spec.Stdin)
+	var stdin io.WriteCloser
+	if spec.Interactive {
+		stdin, err = cmd.StdinPipe()
+		if err != nil {
+			_ = r.Close()
+			_ = w.Close()
+			return nil, err
+		}
+	} else {
+		cmd.Stdin = bytes.NewReader(spec.Stdin)
+	}
 	cmd.Stdout = w
 	ring := NewRing(64 * 1024)
 	cmd.Stderr = ring
@@ -72,13 +86,16 @@ func Start(spec Spec) (*Process, error) {
 		return nil, err
 	}
 	_ = w.Close() // parent keeps only the read end
-	p := &Process{cmd: cmd, out: r, stderr: ring, exited: make(chan struct{}), pgid: cmd.Process.Pid}
+	p := &Process{cmd: cmd, out: r, stderr: ring, exited: make(chan struct{}), pgid: cmd.Process.Pid, stdin: stdin}
 	go func() {
 		p.waitErr = cmd.Wait()
 		close(p.exited)
 	}()
 	return p, nil
 }
+
+// Stdin returns the child's stdin pipe (nil unless Spec.Interactive).
+func (p *Process) Stdin() io.WriteCloser { return p.stdin }
 
 // PID returns the child's pid (also its process-group id).
 func (p *Process) PID() int { return p.pgid }
