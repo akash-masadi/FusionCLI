@@ -137,7 +137,8 @@ func NewRoot(app *App) *cobra.Command {
 	root.PersistentFlags().BoolVar(&app.JSON, "json", false, "machine-readable JSON output on stdout")
 	root.PersistentFlags().BoolVar(&app.NoColor, "no-color", os.Getenv("NO_COLOR") != "", "disable color")
 	root.AddCommand(newVersionCmd(app), newDoctorCmd(app), newDelegateCmd(app), newTasksCmd(app), newCancelCmd(app),
-		newProvidersCmd(app), newPlanCmd(app), newTrustCmd(app), newSetupCmd(app), newMCPCmd(app))
+		newProvidersCmd(app), newPlanCmd(app), newTrustCmd(app), newSetupCmd(app), newMCPCmd(app),
+		newCheckpointCmd(app), newHandoffCmd(app), newResumeCmd(app))
 	return root
 }
 

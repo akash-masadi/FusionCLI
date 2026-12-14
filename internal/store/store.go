@@ -278,16 +278,17 @@ func (s *Store) List(ctx context.Context, f ListFilter) ([]task.Task, error) {
 
 // Update describes a state transition plus optional field updates.
 type Update struct {
-	To         task.State
-	Attempt    int // expected attempt (fences late events); 0 = don't check
-	Reason     string
-	ErrorClass string
-	RetryAfter time.Time
-	ResultJSON *string
-	RunJSON    *string
-	NewAttempt bool         // increment attempt (re-queue)
-	Owner      *owner.Owner // set owner
-	From       []task.State // optional: required current states
+	To          task.State
+	Attempt     int // expected attempt (fences late events); 0 = don't check
+	Reason      string
+	ErrorClass  string
+	RetryAfter  time.Time
+	ResultJSON  *string
+	RunJSON     *string
+	NewAttempt  bool         // increment attempt (re-queue)
+	ResetCancel bool         // clear a stale cancellation request (explicit resume)
+	Owner       *owner.Owner // set owner
+	From        []task.State // optional: required current states
 }
 
 // ErrStale is returned when an update is fenced out (wrong attempt/state).
@@ -342,6 +343,9 @@ func (s *Store) Transition(ctx context.Context, id string, u Update) (task.Task,
 	if u.RunJSON != nil {
 		sets = append(sets, "run_json=?")
 		args = append(args, *u.RunJSON)
+	}
+	if u.ResetCancel {
+		sets = append(sets, "cancel_requested=0")
 	}
 	if u.Owner != nil {
 		sets = append(sets, "owner_pid=?", "owner_start=?", "owner_nonce=?")

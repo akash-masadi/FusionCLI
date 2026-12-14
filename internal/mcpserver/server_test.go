@@ -83,7 +83,7 @@ func TestToolsListed(t *testing.T) {
 	for _, tl := range res.Tools {
 		names = append(names, tl.Name)
 	}
-	if strings.Join(names, ",") != "fusion_cancel,fusion_delegate,fusion_status,fusion_tasks" {
+	if strings.Join(names, ",") != "fusion_cancel,fusion_checkpoint,fusion_delegate,fusion_status,fusion_tasks" {
 		t.Fatalf("tools %v", names)
 	}
 }
@@ -186,3 +186,15 @@ func TestTrustChangeTakesEffectWithoutRestart(t *testing.T) {
 }
 
 func mustJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
+
+func TestCheckpointTool(t *testing.T) {
+	r := newRig(t, "claude", "ok", 0, []string{"codex"})
+	m, isErr := r.call(t, "fusion_checkpoint", map[string]any{"owns": []string{"src/paginate.js"}, "next_action": "run node --test", "note": "fixed"})
+	if isErr || !strings.HasPrefix(m["checkpoint_id"].(string), "cp-") || !strings.Contains(mustJSON(m["changed"]), "docs/notes.md") {
+		t.Fatalf("%v", m)
+	}
+	deep := newRig(t, "claude", "ok", 1, []string{"codex"})
+	if m, isErr := deep.call(t, "fusion_checkpoint", map[string]any{"owns": []string{"x"}}); !isErr || !strings.Contains(m["text"].(string), "worker") {
+		t.Fatalf("%v", m)
+	}
+}

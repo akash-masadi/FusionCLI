@@ -65,25 +65,39 @@ fixtures/                fixture generators
 - Live runs on real subscriptions need user approval; track them in PROGRESS.md.
 - After any verified behaviour change, update the docs (PROGRESS, HANDOFF, README).
 
+## Recovery workflow (M3)
+
+```
+fusion checkpoint --owns src/paginate.js --note "…" --next "run node --test once"   # or MCP fusion_checkpoint
+fusion handoff --to codex            # preview: applied / preserve / test state / next action
+fusion handoff --to codex --exec     # hand the terminal to codex with the handoff prompt
+fusion handoff --to codex --print | codex exec -    # headless
+fusion resume t-…                    # re-run an interrupted/rate-limited read-only task (frozen packet)
+fusion resume --agent claude <session-id>           # prints the native same-provider resume command
+```
+
 ## Known issues
 
 - An idempotent duplicate returns the earlier task, completed results included. That is intended, but a user who wants a fresh opinion must change the objective or files. A `--fresh` flag is not implemented.
 - `fusion delegate` waits in the foreground. Detaching (`--detach`) is not implemented; MCP leads get async handles instead.
 - Claude worker progress shows only final assistant text (no partial streaming); acceptable for short reviews.
 
-## Exact next 3 tasks (M3)
+## Exact next 3 tasks (M4)
 
-1. **`internal/checkpoint`** (migration `0002_checkpoints.sql`):
-   - `Capture(root, taskID, note, next, verifiedTest)` records HEAD, branch and `git status --porcelain=v2 -z` entries (staged, unstaged, untracked; ignored only by count). It records a sha256 per changed path, but for `packet.DeniedName` paths only size and mtime.
-   - `Reconcile(cp)` compares the current bytes and returns `{unchanged, changed, missing, new}` per path, plus HEAD/branch drift.
-   - CLI: `fusion checkpoint [--task id] [--note] [--next] [--verified-test cmd --exit N]`. MCP tool: `fusion_checkpoint`.
-2. **`internal/handoff`:**
-   - `Build(cp, reconcile, task)` produces a packet whose Facts list:
-     - verified edits (hash matches);
-     - "do not repeat";
-     - the next action (if hashes match and the test hasn't been verified: "run the approved test once");
-     - open findings.
-   - The diff comes from `git diff --no-ext-diff --no-textconv` (scanned).
-   - `fusion handoff --to codex|claude [--preview|--exec]`. `--exec` replaces the process (`syscall.Exec`) with `codex "<packet>"` / `claude "<packet>"`, which hands the terminal to the native client.
-   - `fusion resume <task|session>`: same provider → print or exec `claude --resume <id>` / `codex resume <id>`; otherwise handoff.
-3. **Recovery acceptance test:** a fake lead edits, `fusion checkpoint --next "run node --test"` runs, then the process is killed. Next, `fusion handoff --to codex --preview` must say the edit is present and not to repeat it. A fake codex lead then runs the test once, and the file hash is unchanged. Then run one live interrupted handoff Claude → Codex in a fresh fixture (budget allows).
+1. **`fusion review --agent claude|codex --base main [--file F]...`:**
+   - Build the packet from `gitx.DiffBase(root, base)` (scanned), plus the changed files from `gitx.ChangedFiles`, capped.
+   - Submit through `Service` with `Kind: "review"`.
+   - `findings.Verify` already accepts diff references.
+   - Add CLI and service tests with fakes.
+2. **`fusion debate "question" [--file F]...`:**
+   - Freeze one packet. Run claude and codex workers in parallel with `max_workers=2` (CLI-only exception, ADR-008), using `Kind: "proposal"` and a proposal schema (`approach`, `assumptions`, `risks`, `complexity`, `evidence`, `test_to_settle`).
+   - Neither worker sees the other's proposal until both finish.
+   - Then one critique round (`Kind: "critique"`, each gets the other's proposal as a Fact).
+   - Report agreements and disagreements. `--settle "cmd"` runs a command and reports its exit code without picking a winner.
+3. **Workspaces and worktrees:**
+   - `internal/workspace`: `fusion.workspace.toml` loader with repos, `policy=read|write`, test and `depends_on`.
+   - `fusion worktree add|list|diff|export|remove`. `remove` refuses when there are unexported changes.
+   - `fusion conflicts W1 W2`: overlapping paths/hunks.
+   - `fusion integrate --check`.
+   - `fixtures/make-multirepo-fixture.sh` (legacy-api read-only, api, web, shared `PinPage` contract, intentional conflict).
+   - Write delegation into a worktree (`--write --worktree W`).

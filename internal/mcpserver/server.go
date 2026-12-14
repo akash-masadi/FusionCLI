@@ -16,6 +16,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"fusion/internal/checkpoint"
 	"fusion/internal/config"
 	"fusion/internal/controller"
 	"fusion/internal/provider"
@@ -65,6 +66,17 @@ type CancelIn struct {
 	TaskID string `json:"task_id" jsonschema:"task id to cancel"`
 }
 
+// CheckpointIn is the fusion_checkpoint input.
+type CheckpointIn struct {
+	Owns         []string `json:"owns" jsonschema:"project-relative files this task has edited"`
+	Note         string   `json:"note,omitempty" jsonschema:"what was done so far"`
+	NextAction   string   `json:"next_action,omitempty" jsonschema:"the next step for whoever continues (e.g. run the tests)"`
+	VerifiedTest string   `json:"verified_test,omitempty" jsonschema:"test command you just ran on exactly this state"`
+	VerifiedExit *int     `json:"verified_exit,omitempty" jsonschema:"exit code of verified_test"`
+	TaskID       string   `json:"task_id,omitempty" jsonschema:"related Fusion task id"`
+	Objective    string   `json:"objective,omitempty" jsonschema:"the overall objective"`
+}
+
 // TasksIn is the fusion_tasks input.
 type TasksIn struct {
 	Limit int `json:"limit,omitempty" jsonschema:"maximum tasks to list (default 10)"`
@@ -84,6 +96,7 @@ func New(svc *controller.Service, opts Options) *mcp.Server {
 	mcp.AddTool(srv, &mcp.Tool{Name: "fusion_delegate", Description: "Ask the other agent for a read-only review of specific files. Returns structured findings (severity, file, symbol, evidence, fix, confidence) with each reference verified against what was sent, or a task id to poll."}, s.delegate)
 	mcp.AddTool(srv, &mcp.Tool{Name: "fusion_status", Description: "Get the state and, when finished, the findings of a Fusion task. Waits up to wait_seconds."}, s.status)
 	mcp.AddTool(srv, &mcp.Tool{Name: "fusion_cancel", Description: "Cancel a Fusion task and stop its worker."}, s.cancel)
+	mcp.AddTool(srv, &mcp.Tool{Name: "fusion_checkpoint", Description: "Record a checkpoint after significant edits (content hashes of changed files, owned files, next action, last test). Lets another agent continue safely after an interruption without repeating your edits."}, s.checkpoint)
 	mcp.AddTool(srv, &mcp.Tool{Name: "fusion_tasks", Description: "List recent Fusion tasks for this project."}, s.tasks)
 	return srv
 }
@@ -206,6 +219,26 @@ func (s *server) cancel(ctx context.Context, _ *mcp.CallToolRequest, in CancelIn
 	}
 	t, _ := s.svc.Wait(ctx, in.TaskID, 8*time.Second)
 	return jsonResult(s.view(t, nil, "cancellation requested")), nil, nil
+}
+
+func (s *server) checkpoint(ctx context.Context, _ *mcp.CallToolRequest, in CheckpointIn) (*mcp.CallToolResult, any, error) {
+	if s.opts.Depth >= 1 {
+		return errResult("refused: checkpoints cannot be recorded from inside a delegated worker"), nil, nil
+	}
+	cp, err := checkpoint.Capture(ctx, s.opts.Root, checkpoint.Options{TaskID: in.TaskID, Lead: s.opts.Lead, Objective: in.Objective, Note: in.Note,
+		NextAction: in.NextAction, Owns: in.Owns, VerifiedTest: in.VerifiedTest, VerifiedExit: in.VerifiedExit})
+	if err != nil {
+		return errResult("checkpoint failed: %v", err), nil, nil
+	}
+	if err := (checkpoint.Store{DB: s.svc.Store.DB()}).Save(ctx, cp); err != nil {
+		return errResult("checkpoint save failed: %v", err), nil, nil
+	}
+	files := []string{}
+	for _, e := range cp.Entries {
+		files = append(files, e.Code+" "+e.Path)
+	}
+	return jsonResult(map[string]any{"checkpoint_id": cp.ID, "changed": files, "owns": cp.Owns, "next_action": cp.NextAction,
+		"note": "recorded as content hashes only (not a backup). If you are interrupted, another agent can continue with `fusion handoff`."}), nil, nil
 }
 
 func (s *server) tasks(ctx context.Context, _ *mcp.CallToolRequest, in TasksIn) (*mcp.CallToolResult, any, error) {

@@ -2,7 +2,7 @@
 
 ## Current milestone
 
-**M3: durable recovery (checkpoint, handoff, resume) plus failure simulations.** M1 and M2 are complete and verified.
+**M4: review against a base, debate, workspaces/worktrees, parallel work.** M1–M3 are complete and verified.
 
 ## Completed
 
@@ -23,6 +23,13 @@
   - MCP server `fusion mcp` (`fusion_delegate|status|cancel|tasks`, async ≤50 s waits, project-bound, recursion refused).
   - Commands: `fusion setup`, `trust`, `tasks [show]`, `cancel`, `providers --capabilities`, `plan --dry-run`.
   - **Live proof in both directions** (below).
+- **M3:**
+  - `internal/gitx` (read-only git: external diff, textconv and hooks disabled).
+  - `internal/checkpoint` (content hashes only, sensitive paths size/mtime only, drift reconciliation; migration 0002).
+  - `internal/handoff` (verified facts, do-not-repeat, do-not-modify, test-state validity, next action, scanned diff).
+  - Commands: `fusion checkpoint [--owns --note --next --verified-test --exit --list]`, `fusion handoff --to X [--preview|--print|--exec]`, `fusion resume <task|session>`.
+  - MCP `fusion_checkpoint`; `Service.Resume` (frozen read-only packet, fresh preflight).
+  - Failure simulations through the CLI: quota, revoked auth, unknown billing, overage, context overflow, codex credits, API key in env, unavailable binary. Each checks the exit code, the task state, and that no fallback happened.
 
 ## M2 live proof (2026-12-14, synthetic fixture, user-approved budget)
 
@@ -34,20 +41,31 @@
 | Canary never sent | **verified** for Fusion-supplied bytes. `.env` was withheld in the CLI run; the packet held only 2 files | **verified** for Fusion-supplied bytes (isolated Claude worker has no tools) |
 | Intervention needed | none (`--allowedTools` given for headless mode) | per-invocation `-c ...fusion_delegate.approval_mode="approve"` for headless mode |
 
+## M3 live proof: interrupt after edit, restart under the other provider (2026-12-14)
+
+| Step | Result | Mode |
+|---|---|---|
+| Claude lead (headless, native config) fixes `src/paginate.js` and calls `fusion_checkpoint(owns, next_action)` | Checkpoint `cp-8c0cd2020c7b`, `apiKeySource=none` | automatic |
+| Lead process group SIGKILLed right after the checkpoint ack, before any test (Bash was not allowed) | lead exit -9 at 10.7 s | simulated crash (harness) |
+| `fusion handoff --to codex --print` | drift none. Applied: `src/paginate.js` (do not re-apply). Preserve: `docs/notes.md`, `scratch.txt`, … Next: "run node --test once". 3,196 B, no transcript | automatic |
+| Codex lead (headless) receives the handoff on stdin | Inspected `git status`/`git diff`, re-hashed the file (matched), **no file changes**, ran `node --test` **once**: 2/2 pass | automatic, plus user-assisted piping (`--print \| codex exec -`) |
+| Verification | edited-file sha256 unchanged, `(page - 1)` appears exactly once, unrelated files byte-identical | verified |
+
+Note: the operator ran `node --test` once by hand after the crash to inspect the state. It is read-only and outside Fusion's knowledge.
+
 Native features retained by **leads**: CLAUDE.md, user hooks, plugins and MCP servers (Claude init listed them); Codex user config, AGENTS.md lookup and sandbox. **Isolated workers** lose skills, hooks and CLAUDE.md by design (ADR-005).
 
 ## Next
 
-1. M3: checkpoint (content hashes), handoff packet, resume, interrupt-after-edit recovery (fake + 1 live), failure simulations through the CLI.
-2. M4: review `--base`, debate, worktrees, parallel/conflict detection, multi-repo fixture.
+1. M4: review `--base`, debate, worktrees, parallel/conflict detection, multi-repo fixture.
 3. M5: agy adapter and DeepSeek endpoint (disabled, contract tests). M6: UX, benchmarks, packaging.
 
 ## Live-run budget (user-approved: ~10 short runs per CLI, synthetic fixture only)
 
 | CLI | Used | Runs |
 |---|---|---|
-| Claude | 5 | P2, P3 probes; M1 delegate; M2 headless lead; M2 worker (from Codex lead) |
-| Codex | 4 inference + 2 non-inference | P4 probe; M2 CLI delegate; M2 lead (blocked by approval); M2 lead (success); P1 and `doctor` account reads |
+| Claude | 6 | P2, P3 probes; M1 delegate; M2 headless lead; M2 worker (from Codex lead); M3 interrupted lead |
+| Codex | 5 inference + 2 non-inference | P4 probe; M2 CLI delegate; M2 lead (blocked by approval); M2 lead (success); M3 handoff lead; P1 and `doctor` account reads |
 
 Observed quota (provider-reported, 2026-12-14 ~17:10 local): Claude five_hour 59%. Codex 5h 28% before the M2 runs.
 
@@ -64,12 +82,12 @@ Observed quota (provider-reported, 2026-12-14 ~17:10 local): Claude five_hour 59
 
 ## Last verified state
 
-- Commit: `git log -1` ("M2: Codex worker, durable tasks, MCP bridge, both directions").
+- Commit: `git log -1` ("M3: checkpoints, verified handoff, resume, failure simulations").
 - Commands (go1.27.5 darwin/arm64), all passing:
   ```
   gofmt -l .                       # no output
   go vet ./...                     # ok
-  go test -count=1 ./...           # ok: cli config controller findings mcpserver packet policy proc provider/claude provider/codex redact store task
+  go test -count=1 ./...           # ok: checkpoint cli config controller findings handoff mcpserver packet policy proc provider/claude provider/codex redact store task
   go test -race -count=1 ./...     # ok (same); found and fixed 2 real bugs: stderr write race, queued-cancel state
   .toolchain/bin/staticcheck ./... # ok
   ```

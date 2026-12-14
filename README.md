@@ -16,11 +16,14 @@ Early development (see [docs/PROGRESS.md](docs/PROGRESS.md)). Working and verifi
 | `fusion trust --allow claude,codex` | Lets agents in this project delegate through MCP. Only a human can run this. |
 | `fusion plan --dry-run …` | Shows the route Fusion would choose, why, and exactly what would be sent. |
 | `fusion tasks [show <id>]`, `fusion cancel <id>` | Durable task history with execution receipts; cancel from any terminal. |
+| `fusion checkpoint --owns F --next "…"` | Records the working-tree state as content hashes (not a backup) and the task's next step. |
+| `fusion handoff --to claude\|codex [--exec\|--print]` | Rebuilds a verified handoff from the actual working tree: edits already applied (do not repeat), your unrelated changes (do not modify), test state, next action. No transcript. |
+| `fusion resume <task-id>` | Re-runs an interrupted or rate-limited read-only task from its frozen packet. |
 | `fusion providers --capabilities` | Evidence-graded capability matrix; lists routes that aren't implemented, with the reason. |
 
 Inside Claude Code or Codex, the lead calls the `fusion_delegate` tool, gets findings back, verifies them and makes the edit itself.
 
-Checkpoint, handoff and resume, debate, review against a base branch, and worktrees are next.
+Review against a base branch, debate and worktrees are next.
 
 ## Install (from source)
 
@@ -65,7 +68,7 @@ Claude Code asks you to approve the project MCP server once. Codex asks before e
   - Each run must report a subscription route. Claude must report `apiKeySource=none` and no overage, or the run is killed.
 - **Workers are isolated.** By default, the Claude worker runs with `--safe-mode` and no tools, so it sees only the previewed bytes.
 - **Fusion owns only what it launches.** Your interactive Claude or Codex session still follows its own permission settings.
-- **Not a backup.** Checkpoints (coming) detect drift; they don't store file contents.
+- **Not a backup.** Checkpoints detect drift; they don't store file contents.
 
 ## Troubleshooting
 

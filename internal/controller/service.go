@@ -12,6 +12,7 @@ import (
 
 	"fusion/internal/findings"
 	"fusion/internal/owner"
+	"fusion/internal/packet"
 	"fusion/internal/provider"
 	"fusion/internal/store"
 	"fusion/internal/task"
@@ -274,6 +275,56 @@ func (s *Service) Shutdown(timeout time.Duration) {
 	case <-done:
 	case <-time.After(timeout):
 	}
+}
+
+// ErrNotResumable is returned for tasks that cannot be resumed.
+var ErrNotResumable = errors.New("only interrupted or rate-limited tasks can be resumed")
+
+// Resume re-queues an interrupted or rate-limited task. Workers are read-only,
+// so the frozen packet is re-sent unchanged after a fresh billing preflight;
+// nothing with side effects is replayed. The caller is the explicit user.
+func (s *Service) Resume(ctx context.Context, id string, profile provider.WorkerProfile) (task.Task, error) {
+	t, err := s.Store.Get(ctx, id)
+	if err != nil {
+		return t, err
+	}
+	if t.State != task.Interrupted && t.State != task.RateLimited {
+		return t, fmt.Errorf("%w (task %s is %s)", ErrNotResumable, id, t.State)
+	}
+	var pkt packet.Packet
+	if err := json.Unmarshal([]byte(t.PacketJSON), &pkt); err != nil || pkt.Digest == "" {
+		return t, fmt.Errorf("task %s has no frozen packet to resume", id)
+	}
+	a, ok := s.Ctl.Agents[t.To]
+	if !ok {
+		return t, fmt.Errorf("%w %q", ErrUnknownAgent, t.To)
+	}
+	if profile == "" {
+		profile = provider.Isolated
+	}
+	v := a.Preflight(ctx, provider.PreflightRequest{Env: s.Ctl.Env, Profile: s.Ctl.Profile})
+	if !v.Allowed {
+		return t, &BlockedError{Verdict: v}
+	}
+	prep := &Prepared{
+		Request: DelegateRequest{From: t.From, To: t.To, Root: t.ProjectRoot, Objective: t.Objective, Kind: t.Kind, Profile: profile, Timeout: 10 * time.Minute},
+		Agent:   a, Packet: &pkt, Verdict: v, Notes: disclosure(t.To, profile),
+	}
+	t, err = s.Store.Transition(ctx, id, store.Update{To: task.Queued, From: []task.State{t.State}, Owner: &s.Owner, ResetCancel: true,
+		Reason: "resumed by user: read-only re-run of the frozen packet " + short(pkt.Digest)})
+	if err != nil {
+		return t, err
+	}
+	s.wg.Add(1)
+	go s.runLoop(id, prep)
+	return t, nil
+}
+
+func short(s string) string {
+	if len(s) > 12 {
+		return s[:12]
+	}
+	return s
 }
 
 // Decoded returns the parsed result and run of a completed task.
