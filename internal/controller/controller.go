@@ -203,6 +203,9 @@ func (c *Controller) Execute(ctx context.Context, p *Prepared, sink provider.Eve
 	return Outcome{Result: res, Stored: b, Run: run, Count: len(res.Findings)}, nil
 }
 
+// RenderPrompt returns the exact prompt bytes a worker would receive.
+func RenderPrompt(p *Prepared) []byte { return []byte(p.Packet.Render(rolePrompt(p.Request.Kind))) }
+
 // BlockedError reports a policy block.
 type BlockedError struct{ Verdict policy.Verdict }
 

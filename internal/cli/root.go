@@ -19,8 +19,10 @@ import (
 	"fusion/internal/controller"
 	"fusion/internal/policy"
 	"fusion/internal/provider"
+	"fusion/internal/provider/agy"
 	"fusion/internal/provider/claude"
 	"fusion/internal/provider/codex"
+	"fusion/internal/provider/deepseek"
 	"fusion/internal/store"
 )
 
@@ -58,13 +60,23 @@ type App struct {
 	NoColor bool
 	// Agents is replaceable in tests; default registers the production adapters.
 	Agents func(cfg config.Config) []provider.Agent
+	cfg    config.Config
 }
 
 // DefaultAgents registers the production adapters.
 func (app *App) defaultAgents(cfg config.Config) []provider.Agent {
 	cx := codex.New(app.Version)
 	cx.AllowCredits = cfg.AllowCodexCredits && policy.Profile(cfg.Profile) == policy.Metered
-	return []provider.Agent{claude.New(), cx}
+	agents := []provider.Agent{claude.New(), cx}
+	if cfg.Agy.Enabled { // optional, disabled by default (ADR-012)
+		agents = append(agents, agy.New(cfg.Agy.OverageDisabledAttested))
+	}
+	if cfg.Deepseek.Enabled { // optional metered endpoint, disabled by default
+		d := cfg.Deepseek
+		agents = append(agents, deepseek.New(deepseek.Config{Enabled: true, BaseURL: d.BaseURL, APIKeyEnv: d.APIKeyEnv, Model: d.Model, Models: d.Models,
+			MaxOutputTokens: d.MaxOutputTokens, MaxInputBytes: d.MaxInputBytes, PriceInPerMTok: d.PriceInPerMTok, PriceOutPerMTok: d.PriceOutPerMTok, PriceDate: d.PriceDate}))
+	}
+	return agents
 }
 
 func (app *App) controller(cfg config.Config) *controller.Controller {
@@ -80,6 +92,7 @@ func (app *App) loadConfig() (config.Config, error) {
 	if err != nil {
 		return c, exitf(ExitUsage, "%v", err)
 	}
+	app.cfg = c
 	return c, nil
 }
 
@@ -98,6 +111,7 @@ func (app *App) service(ctl *controller.Controller, maxWorkers int) (*controller
 		_ = st.Close()
 		return nil, nil, err
 	}
+	svc.PerTaskUSDCap, svc.DailyUSDCap = app.cfg.Metered.PerTaskUSDCap, app.cfg.Metered.DailyUSDCap
 	for _, id := range recovered {
 		fmt.Fprintf(app.Stderr, "note: task %s was interrupted (its fusion process is gone); nothing was replayed\n", id)
 	}
@@ -139,7 +153,7 @@ func NewRoot(app *App) *cobra.Command {
 	root.AddCommand(newVersionCmd(app), newDoctorCmd(app), newDelegateCmd(app), newTasksCmd(app), newCancelCmd(app),
 		newProvidersCmd(app), newPlanCmd(app), newTrustCmd(app), newSetupCmd(app), newMCPCmd(app),
 		newCheckpointCmd(app), newHandoffCmd(app), newResumeCmd(app), newReviewCmd(app), newDebateCmd(app),
-		newWorktreeCmd(app), newConflictsCmd(app), newIntegrateCmd(app))
+		newWorktreeCmd(app), newConflictsCmd(app), newIntegrateCmd(app), newUsageCmd(app))
 	return root
 }
 

@@ -107,7 +107,13 @@ type Endpoint interface {
 }
 ```
 
-**Adding a provider**: implement `Agent` or `Endpoint`, then add recorded stream fixtures under `testdata/`. Contract tests must pass for valid, malformed, partial, out-of-order and interrupted streams, and for auth, quota and billing-mismatch errors. Register the provider disabled by default and add its routes to `policy` with a billing class. Full guide: [ADDING_A_PROVIDER.md](ADDING_A_PROVIDER.md) (M5).
+**As built:** model endpoints such as DeepSeek implement the same `Agent` interface and refuse every profile except `isolated`. Metered endpoints also implement `provider.Estimator`, so the controller can reserve budget in the usage ledger before dispatch (ADR-016).
+
+**Adding a provider:** see [ADDING_A_PROVIDER.md](ADDING_A_PROVIDER.md). In short:
+- implement the interface;
+- add fake-agent or `httptest` contract scenarios;
+- block unknown billing in Preflight;
+- register the provider only when it is enabled in config.
 
 **Plugins**: Fusion's extension surface is the provider interface (compiled in) plus *recipes* (M6). There is no dynamic code loading. Project-supplied recipes are untrusted data and can only narrow policy.
 

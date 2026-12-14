@@ -2,7 +2,7 @@
 
 ## Current milestone
 
-**M5: provider expansion (agy adapter, DeepSeek review endpoint, metered profile), all disabled by default.** M1–M4 are complete and verified.
+**M6: UX, performance, packaging, docs.** M1–M5 are complete and verified.
 
 ## Completed
 
@@ -50,6 +50,15 @@
   - `fixtures/make-multirepo-fixture.sh` (legacy-api read-only, api, web, contract test).
   - Fixed: Ctrl-C during preflight now reports cancelled (it was reported as a policy block); test-wrapper quoting.
 
+- **M5:**
+  - `provider/agy`: documented stdin stream-json protocol, plan mode, sandbox; disabled; preflight needs the user's overage attestation.
+  - `provider/deepseek`: tool-free JSON review endpoint; disabled; metered profile, allowlist, caps, dated prices, key from a named env var.
+  - Usage ledger (migration 0004): atomic worst-case reservation against per-task and daily caps, settlement from provider-reported tokens.
+  - `fusion usage`.
+  - Optional providers registered only when enabled; deepseek `base_url` must be https.
+  - `docs/ADDING_A_PROVIDER.md`; feasibility §15 implementation status; ADR-016.
+  - No live runs: agy login unknown, no DeepSeek key (both are blockers listed below).
+
 ## M4 live proof (2026-12-14)
 
 | Scenario | Result |
@@ -92,19 +101,20 @@ Observed quota (provider-reported, 2026-12-14 ~17:10 local): Claude five_hour 59
 |---|---|---|
 | B1 | Claude account is a **Team** seat (ADR-004). The org's acceptable-use policy on automation is unverified. | Proceeding. Org overage is disabled. **User should confirm the org permits this.** |
 | B6 | OpenAI ToU "programmatic extraction" clause vs Codex docs that list `codex exec` for Plus. | Permitted with residual risk for local, personal, private-repo use (feasibility §3). **User accepts the residual risk.** |
-| B9 | `agy` login and eligibility unknown. | M5 builds a fixture-contract adapter, disabled by default. |
+| B9 | `agy` login and eligibility unknown; AI-credit setting unreadable. | Adapter built and contract-tested (M5), disabled. A live run needs the user to log in to agy, set AI credits to "Never", set `[agy] enabled=true, overage_disabled_attested=true`, and approve one run. |
+| B12 | No DeepSeek key or account (metered). | Endpoint built and contract-tested (M5), disabled. A live run needs a key, `profile="metered"`, caps and dated prices. |
 | B11 | No local model runtime. | Descoped (ADR-012). |
 | A1 | The user will maintain Go. | Assumed (ADR-002). |
 | A2 | Fusion writes `~/.config/fusion` and `~/.local/state/fusion` (its own dirs). The M2 live proof trusted 3 scratchpad fixture dirs there. | Removable with `fusion trust --remove` or by deleting the dirs. |
 
 ## Last verified state
 
-- Commit: `git log -1` ("M4: review, debate, worktrees, parallel writes, conflicts, integration checks").
+- Commit: `git log -1` ("M5: optional agy and DeepSeek providers, metered ledger, usage").
 - Commands (go1.27.5 darwin/arm64), all passing:
   ```
   gofmt -l .                       # no output
   go vet ./...                     # ok
-  go test -count=1 ./...           # ok: checkpoint cli config controller findings handoff mcpserver packet policy proc provider/claude provider/codex redact store task workspace
+  go test -count=1 ./...           # ok: checkpoint cli config controller findings handoff mcpserver packet policy proc provider/agy provider/claude provider/codex provider/deepseek redact store task workspace
   go test -race -count=1 ./...     # ok (same); found and fixed 2 real bugs: stderr write race, queued-cancel state
   .toolchain/bin/staticcheck ./... # ok
   ```

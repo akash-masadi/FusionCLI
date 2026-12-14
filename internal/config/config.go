@@ -28,12 +28,41 @@ type Project struct {
 	TrustedAt     string   `toml:"trusted_at"`
 }
 
+// AgyConfig enables the optional Antigravity CLI worker.
+type AgyConfig struct {
+	Enabled                 bool `toml:"enabled"`
+	OverageDisabledAttested bool `toml:"overage_disabled_attested"` // you set AI credits to "Never" in agy
+}
+
+// DeepseekConfig enables the optional metered DeepSeek review endpoint.
+type DeepseekConfig struct {
+	Enabled         bool     `toml:"enabled"`
+	BaseURL         string   `toml:"base_url"`
+	APIKeyEnv       string   `toml:"api_key_env"`
+	Model           string   `toml:"model"`
+	Models          []string `toml:"models"`
+	MaxOutputTokens int      `toml:"max_output_tokens"`
+	MaxInputBytes   int      `toml:"max_input_bytes"`
+	PriceInPerMTok  float64  `toml:"price_in_per_mtok"`
+	PriceOutPerMTok float64  `toml:"price_out_per_mtok"`
+	PriceDate       string   `toml:"price_date"`
+}
+
+// MeteredConfig holds budget caps (USD estimates) for metered routes.
+type MeteredConfig struct {
+	PerTaskUSDCap float64 `toml:"per_task_usd_cap"`
+	DailyUSDCap   float64 `toml:"daily_usd_cap"`
+}
+
 // Config is the user configuration.
 type Config struct {
-	Profile           string    `toml:"profile"`
-	MaxWorkers        int       `toml:"max_workers"`
-	AllowCodexCredits bool      `toml:"allow_codex_credits"`
-	Projects          []Project `toml:"projects"`
+	Profile           string         `toml:"profile"`
+	MaxWorkers        int            `toml:"max_workers"`
+	AllowCodexCredits bool           `toml:"allow_codex_credits"`
+	Projects          []Project      `toml:"projects"`
+	Agy               AgyConfig      `toml:"agy"`
+	Deepseek          DeepseekConfig `toml:"deepseek"`
+	Metered           MeteredConfig  `toml:"metered"`
 }
 
 // Default returns the built-in defaults.
@@ -95,6 +124,9 @@ func Load() (Config, error) {
 	case policy.SubscriptionOnly, policy.LocalOnly, policy.Metered:
 	default:
 		return c, fmt.Errorf("unknown profile %q in %s", c.Profile, p)
+	}
+	if u := c.Deepseek.BaseURL; u != "" && !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://127.0.0.1") && !strings.HasPrefix(u, "http://localhost") {
+		return c, fmt.Errorf("[deepseek] base_url must use https (or loopback for testing)")
 	}
 	return c, nil
 }

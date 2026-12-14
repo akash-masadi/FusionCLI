@@ -29,6 +29,8 @@ func main() {
 		return
 	}
 	switch persona {
+	case "agy":
+		agyMain(args)
 	case "codex":
 		codexMain(args)
 	default:
@@ -327,5 +329,64 @@ func appServer() {
 			continue
 		}
 		out(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+	}
+}
+
+// agyMain emulates the documented agy headless stream-json protocol.
+func agyMain(args []string) {
+	line, _ := io.ReadAll(os.Stdin)
+	record(args, line)
+	var msg struct {
+		Event   string `json:"event"`
+		Message struct {
+			Content string `json:"content"`
+		} `json:"message"`
+	}
+	if json.Unmarshal([]byte(strings.TrimSpace(string(line))), &msg) != nil || msg.Event != "user" || msg.Message.Content == "" {
+		out(map[string]any{"event": "result", "result": map[string]any{"status": "ERROR", "error": "Message missing the event field"}})
+		os.Exit(1)
+	}
+	initEv := map[string]any{"event": "init", "conversation_id": "conv-fake-1", "init": map[string]any{"cwd": ".", "permission_mode": "request-review"}}
+	step := map[string]any{"event": "step_update", "step_update": map[string]any{"conversation_id": "conv-fake-1", "step_index": 1, "state": "DONE", "step_type": "agent_response", "text_delta": "ok"}}
+	result := func(status string, structured any, errMsg string) map[string]any {
+		r := map[string]any{"conversation_id": "conv-fake-1", "status": status, "response": "", "num_turns": 1,
+			"usage": map[string]any{"input_tokens": 900, "output_tokens": 40, "thinking_tokens": 10, "cache_read_tokens": 100}}
+		if structured != nil {
+			r["structured_output"] = structured
+		}
+		if errMsg != "" {
+			r["error"] = errMsg
+		}
+		return map[string]any{"event": "result", "result": r}
+	}
+	var good any
+	_ = json.Unmarshal([]byte(goodFindings), &good)
+	switch os.Getenv("FAKE_SCENARIO") {
+	case "", "ok":
+		out(initEv)
+		out(step)
+		out(result("SUCCESS", good, ""))
+	case "soft_denied":
+		out(initEv)
+		fmt.Fprintln(os.Stderr, "permission denied: run_command was not allowed in headless mode")
+		out(result("SUCCESS", good, ""))
+	case "auth":
+		out(result("ERROR", nil, "authentication required"))
+		os.Exit(1)
+	case "interrupted":
+		out(initEv)
+		out(result("INTERRUPTED", nil, ""))
+		os.Exit(130)
+	case "no_structured":
+		out(initEv)
+		out(result("SUCCESS", nil, ""))
+	case "malformed":
+		fmt.Println("{not json")
+		os.Exit(1)
+	case "hang":
+		out(initEv)
+		hang()
+	default:
+		os.Exit(70)
 	}
 }

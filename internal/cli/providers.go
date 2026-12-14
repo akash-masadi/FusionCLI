@@ -19,8 +19,8 @@ type plannedRoute struct {
 }
 
 var plannedRoutes = []plannedRoute{
-	{"agy (Google Antigravity CLI)", "planned M5, disabled by default", "login/eligibility unknown on this machine (feasibility B9)"},
-	{"deepseek (API, metered)", "planned M5, disabled by default", "metered; requires explicit metered profile and key (B12)"},
+	{"agy (Google Antigravity CLI)", "implemented, disabled by default", "enable [agy] in config; login unknown here and AI-credit overage must be user-attested (B9)"},
+	{"deepseek (API, metered)", "implemented, disabled by default", "enable [deepseek] + profile=metered + caps + prices + key env (B12)"},
 	{"gemini-cli", "descoped", "no longer serves consumer/AI Pro accounts since 2026-06-18 (B10)"},
 	{"local models (ollama/llama.cpp/LM Studio)", "descoped", "no runtime installed; downloads not authorized (B11)"},
 	{"copilot, vibe, qwen, kimi, gateways, enterprise clouds", "deferred", "P2: not installed / metered (feasibility §9–12)"},

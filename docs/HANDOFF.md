@@ -89,26 +89,50 @@ fusion review --agent codex --base main
 fusion debate "question" --file F --settle "benchmark cmd"
 ```
 
+## Optional providers (M5, disabled by default)
+
+```toml
+# ~/.config/fusion/config.toml
+[agy]
+enabled = true
+overage_disabled_attested = true   # only after setting AI credits to "Never" in agy
+
+profile = "metered"                # required for deepseek
+[deepseek]
+enabled = true
+api_key_env = "DEEPSEEK_API_KEY"
+model = "deepseek-v4-flash"
+models = ["deepseek-v4-flash"]
+max_output_tokens = 4000
+max_input_bytes = 200000
+price_in_per_mtok = 0.0            # fill from the pricing page
+price_out_per_mtok = 0.0
+price_date = "YYYY-MM-DD"
+[metered]
+per_task_usd_cap = 0.05
+daily_usd_cap = 0.50
+```
+
 ## Known issues
 
 - An idempotent duplicate returns the earlier task, completed results included. That is intended, but a user who wants a fresh opinion must change the objective or files. A `--fresh` flag is not implemented.
 - `fusion delegate` waits in the foreground. Detaching (`--detach`) is not implemented; MCP leads get async handles instead.
 - Claude worker progress shows only final assistant text (no partial streaming); acceptable for short reviews.
 
-## Exact next 3 tasks (M5)
+## Exact next 3 tasks (M6)
 
-1. **`internal/provider/agy`** (Antigravity CLI `agy` 1.4.7):
-   - `Discover`: `agy --version`. Login is unknown and has no documented non-billable status command, so report `logged_in=unknown`.
-   - `Run`: `agy -p --output-format stream-json --mode plan --json-schema <inline> --print-timeout <deadline>`, with the prompt on stdin if supported (otherwise as an argument; verify with `agy --help`). Parse `init`, `step_update` and `result{status,structured_output,usage}`.
-   - Statuses `SUCCESS|ERROR|CANCELED|INTERRUPTED|WAITING`. Soft-denied approvals arrive as exit 0 plus a stderr notice, so treat stderr denials as `permission_denied`.
-   - Add a fake persona `agy` and contract tests. Register it **disabled**: `cfg.Providers.agy.enabled=false`, and `fusion trust --allow agy` requires `--enable-agy` plus the subscription-only check that `GEMINI_API_KEY`/`GOOGLE_API_KEY` are absent.
-2. **`internal/provider/deepseek`**, an `Endpoint` (review-only, no tools):
-   - OpenAI-compatible `POST /chat/completions` with `response_format` JSON and the findings schema in the prompt.
-   - The key is read at call time from the env var named in config, never stored.
-   - Metered profile only, with a model allowlist and per-task input/output caps.
-   - Contract tests against `httptest` covering 200 streaming and non-streaming, 401, 402 (quota), 429 (throttle) and malformed JSON.
-3. **Metered profile and ledger:**
-   - Migration `0004_usage.sql` (task_id, route, provider_reported tokens, estimated cost, day).
-   - Per-task and daily caps enforced before dispatch.
-   - `fusion usage` shows observed vs estimated usage, Codex windows (app-server) and Claude windows (last `rate_limit_event`), with unknowns shown as unknown.
-   - Write `docs/ADDING_A_PROVIDER.md`.
+1. **Benchmarks** (`bench/`, `make bench`), with machine, versions, sample count, median and p90 recorded in `docs/BENCHMARKS.md`:
+   - warm `fusion --version` startup;
+   - `fusion mcp` idle RSS and CPU over 60 s;
+   - a 5 MB diff packet build;
+   - 10,000 task events (store throughput);
+   - 50 repeated cancellations with a hanging fake (latency p50/p90, orphan count);
+   - controller overhead per delegation with a fake agent.
+2. **UX:**
+   - `fusion tasks --watch` (redraw only on change, NO_COLOR, narrow terminals);
+   - `fusion data export [--task]` and `fusion data delete [--task|--older-than]` (rows plus VACUUM, including WAL side files);
+   - a short receipt line on every command that runs a worker.
+3. **Packaging:**
+   - `Makefile` targets `build`, `test`, `race`, `lint`, `release` (darwin-arm64, linux-arm64, linux-amd64 with `-trimpath -ldflags "-s -w -X main.version=…"`, plus checksums);
+   - `scripts/clean-install-test.sh`: build into a temp GOBIN, run with temp HOME, state and config dirs, then doctor `--offline`, fixture preview, fake-agent delegate, checkpoint/handoff and cleanup;
+   - README install, uninstall and troubleshooting refresh; final completion report.

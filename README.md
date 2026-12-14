@@ -24,11 +24,12 @@ Early development (see [docs/PROGRESS.md](docs/PROGRESS.md)). Working and verifi
 | `fusion worktree add\|list\|diff\|export\|remove` | Fusion-owned git worktrees for writers (outside your repo). Removal refuses to lose unexported work. |
 | `fusion delegate --write --worktree W --to X "…"` | Lets a worker edit inside a Fusion worktree only. Fusion checks the real git diff against the declared file ownership. |
 | `fusion conflicts A B`, `fusion integrate --check A B…` | Detects overlapping edits; applies patches in throwaway trees and runs repo and contract tests. Never merges. |
+| `fusion usage` | Provider-reported tokens and quota windows; metered estimates against your caps. Unknowns are shown as unknown. |
 | `fusion providers --capabilities` | Evidence-graded capability matrix; lists routes that aren't implemented, with the reason. |
 
 Inside Claude Code or Codex, the lead calls the `fusion_delegate` tool, gets findings back, verifies them and makes the edit itself.
 
-Optional providers (Antigravity, DeepSeek) and packaging are next.
+Optional, **disabled-by-default** routes are also included: Antigravity CLI (`agy`) and a metered DeepSeek review endpoint. Both are contract-tested only; see [docs/HANDOFF.md](docs/HANDOFF.md#optional-providers-m5-disabled-by-default) for how to enable them deliberately. Packaging and benchmarks are next.
 
 ## Install (from source)
 

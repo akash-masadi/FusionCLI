@@ -13,6 +13,7 @@ import (
 	"fusion/internal/findings"
 	"fusion/internal/owner"
 	"fusion/internal/packet"
+	"fusion/internal/policy"
 	"fusion/internal/provider"
 	"fusion/internal/store"
 	"fusion/internal/task"
@@ -29,6 +30,9 @@ type Service struct {
 	Alive      func(owner.Owner) bool
 	// OnEvent, if set, receives every progress event (e.g. CLI streaming).
 	OnEvent func(taskID string, e provider.Event)
+	// Metered budget caps (USD estimates); 0 = no cap configured. Metered
+	// routes are refused unless both caps are set.
+	PerTaskUSDCap, DailyUSDCap float64
 
 	base    context.Context
 	stop    context.CancelFunc
@@ -100,6 +104,14 @@ func (s *Service) Submit(ctx context.Context, req DelegateRequest, idemKey strin
 	return res, nil
 }
 
+// meteredCost keeps subscription runs at 0: their list-price "cost" is not a bill.
+func meteredCost(p *Prepared, u provider.Usage) float64 {
+	if p.Verdict.Billing == policy.BillingMetered {
+		return u.CostUSDEstimate
+	}
+	return 0
+}
+
 // ErrEmptyPacket is returned when no file survived policy.
 var ErrEmptyPacket = errors.New("nothing to send: no file passed policy")
 
@@ -150,8 +162,27 @@ func (s *Service) runLoop(id string, prep *Prepared) {
 	}
 	defer func() { _ = s.Store.ReleaseSlot(bg, id) }()
 
+	if prep.Verdict.Billing == policy.BillingMetered {
+		est, ok := prep.Agent.(provider.Estimator)
+		reason := ""
+		switch {
+		case !ok:
+			reason = "metered route cannot estimate cost"
+		case s.PerTaskUSDCap <= 0 || s.DailyUSDCap <= 0:
+			reason = "metered routes need per_task_usd_cap and daily_usd_cap in [metered]"
+		default:
+			if err := s.Store.Reserve(bg, id, prep.Verdict.Route, est.Estimate(RenderPrompt(prep)), s.PerTaskUSDCap, s.DailyUSDCap); err != nil {
+				reason = err.Error()
+			}
+		}
+		if reason != "" {
+			_, _ = s.Store.Transition(bg, id, store.Update{To: task.Failed, ErrorClass: "budget_blocked", Reason: reason, From: []task.State{task.Queued}})
+			return
+		}
+	}
 	t, err := s.Store.Transition(bg, id, store.Update{To: task.Running, NewAttempt: true, Owner: &s.Owner, From: []task.State{task.Queued}, Reason: "worker admitted"})
 	if err != nil {
+		_ = s.Store.ReleaseReservation(bg, id)
 		return
 	}
 	attempt := t.Attempt
@@ -183,12 +214,15 @@ func (s *Service) runLoop(id string, prep *Prepared) {
 	}
 	out, err := s.Ctl.Execute(ctx, prep, sink)
 	if err == nil {
+		_ = s.Store.Settle(bg, store.UsageRecord{TaskID: id, Route: prep.Verdict.Route, Billing: string(prep.Verdict.Billing), Source: out.Run.Usage.Source,
+			Input: out.Run.Usage.InputTokens, Cached: out.Run.Usage.CachedInputTokens, Output: out.Run.Usage.OutputTokens, EstimatedUSD: meteredCost(prep, out.Run.Usage)})
 		runj, _ := json.Marshal(out.Run)
 		rs, runs := string(out.Stored), string(runj)
 		_, _ = s.Store.Transition(bg, id, store.Update{To: task.Completed, Attempt: attempt, ResultJSON: &rs, RunJSON: &runs,
 			Reason: fmt.Sprintf("%s: %d item(s)", prep.Request.Kind, out.Count)})
 		return
 	}
+	_ = s.Store.ReleaseReservation(bg, id) // no usage observed; consumed usage (if any) is unknown
 	class := provider.ClassOf(err)
 	u := store.Update{To: task.Failed, Attempt: attempt, ErrorClass: string(class), Reason: err.Error()}
 	switch class {

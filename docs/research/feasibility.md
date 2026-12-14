@@ -257,3 +257,17 @@
    - DeepSeek data jurisdiction.
    - OpenRouter `allow_fallbacks`.
    - The Copilot post-June-2026 billing model.
+
+---
+
+## 15. Implementation status (updated 2026-12-14, after M5)
+
+| Route | Fusion adapter | Default | Evidence status | What would change it |
+|---|---|---|---|---|
+| Claude Code · claude.ai Team | `provider/claude` worker + MCP lead | enabled | **verified live**: worker (M1, M2), lead (M2, M3), debate (M4), write worker (M4) | an org policy change; `--bare` becoming the `-p` default (preflight would then block) |
+| Codex · ChatGPT Plus | `provider/codex` worker + MCP lead | enabled | **verified live**: worker (M2, M4), lead (M2, M3), debate (M4), write worker (M4); MCP approval requirement discovered (ADR-014) | app-server protocol changes (schema diff); Plus allowance |
+| Antigravity CLI `agy` 1.4.7 | `provider/agy` (stdin stream-json, plan mode, sandbox) | **disabled** | documented and contract-tested; login unknown; billing bound requires user attestation (ADR-016) | the user logs in, sets AI credits to "Never" and approves one live run |
+| Gemini CLI | none | — | unsupported for consumer accounts (B10) | a Code Assist Standard/Enterprise seat |
+| DeepSeek API | `provider/deepseek` (JSON-mode review endpoint, ledger caps) | **disabled** | contract-tested against a local fake server (200/401/402/429/malformed/truncated) | the user creates a key, sets prices and caps, and approves one run |
+| Local models | none | — | no runtime installed (B11) | the user approves one runtime and model |
+| P2 CLIs, APIs, gateways, clouds | none | — | deferred (see §9–12) | a measured need |

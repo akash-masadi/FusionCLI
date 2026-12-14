@@ -159,7 +159,15 @@ type PreflightRequest struct {
 	ExpectPlan string
 }
 
-// Agent is a native coding agent driven headlessly as a worker.
+// Estimator is implemented by metered routes to reserve a worst-case cost
+// before dispatch.
+type Estimator interface {
+	Estimate(prompt []byte) float64
+}
+
+// Agent is a native coding agent driven headlessly as a worker. Model
+// endpoints (e.g. DeepSeek) implement the same interface but refuse any
+// profile other than Isolated and never get tools or file access.
 type Agent interface {
 	ID() string
 	Route() string

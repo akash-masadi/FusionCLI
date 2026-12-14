@@ -252,3 +252,27 @@ The spec's §12 file names collide with this brief's names on macOS's case-insen
 - Writes need an explicit worktree step. Worktrees share git metadata and are not sandboxes; this is disclosed on `worktree add`.
 - The default `max_workers=1` serialises writers: "parallel" means isolated, independent changes rather than simultaneous runs, unless `max_workers` is raised.
 - Codex `workspace-write` allows reads anywhere (ADR-005 disclosure applies).
+
+---
+
+## ADR-016: Optional providers are disabled by default and must bound billing before they run
+
+**Context.** Spec Stage 4 asks for the most useful verified Gemini route and a disabled-by-default DeepSeek review adapter, with contracts proven by fixtures when credentials are absent. Evidence:
+- `agy` 1.4.7 is installed, but its login is unknown, it has no non-billable status command, and its AI-credit overage setting is unreadable (B9).
+- Gemini CLI is unsupported for consumer accounts (B10).
+- There is no DeepSeek key (B12).
+
+**Decision.**
+- **agy**: an Agent adapter using the documented stdin stream-json protocol (`--input-format stream-json --output-format stream-json --mode plan --sandbox --json-schema`). It is registered only when `[agy] enabled = true`. Preflight blocks until the user sets `overage_disabled_attested = true` (meaning they set AI credits to "Never"). It also blocks on `GEMINI_API_KEY`/`GOOGLE_API_KEY`. It is review-only.
+- **DeepSeek**: a tool-free endpoint that implements `Agent` plus `Estimator` and refuses non-isolated profiles. It is registered only when `[deepseek] enabled = true`, and it requires all of:
+  - `profile = "metered"`;
+  - a model allowlist;
+  - `max_output_tokens` and `max_input_bytes`;
+  - dated prices;
+  - the key in a named env var, read at call time.
+- **Ledger** (`usage` table): before a metered dispatch, Fusion atomically reserves the worst-case cost (input bytes/4 × input price, plus max output tokens × output price) against `[metered] per_task_usd_cap` and `daily_usd_cap`. Concurrent reservations count against the caps. Reservations are settled from provider-reported tokens and released on failure. If either cap is missing, metered routes are refused. Subscription usage is recorded as tokens only and is never priced or counted against metered caps.
+
+**Consequences.**
+- Both adapters are contract-tested only. Live status stays "documented" or "blocked" until the user approves a run.
+- The caps are Fusion-side estimates, and the README and `fusion usage` say the provider cannot enforce them.
+- Cost uses configured prices, never invented ones.
