@@ -56,6 +56,39 @@ func record(args []string, stdin []byte) {
 	_, _ = f.Write(append(b, '\n'))
 }
 
+// applyEdits performs FAKE_EDIT replacements in the current directory, the way
+// a write worker would edit its worktree. Format: "path|old|new;;path|old|new".
+// An empty "old" creates/overwrites the file with "new".
+func applyEdits() []string {
+	var changed []string
+	for _, spec := range strings.Split(os.Getenv("FAKE_EDIT"), ";;") {
+		parts := strings.SplitN(spec, "|", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		path, old, repl := parts[0], parts[1], strings.ReplaceAll(parts[2], `\n`, "\n")
+		b, _ := os.ReadFile(path)
+		var next string
+		if old == "" {
+			next = repl
+		} else {
+			next = strings.Replace(string(b), old, repl, 1)
+		}
+		_ = os.MkdirAll(filepath.Dir(path), 0o755)
+		if os.WriteFile(path, []byte(next), 0o644) == nil {
+			changed = append(changed, path)
+		}
+	}
+	return changed
+}
+
+func changeReport(changed []string) string {
+	b, _ := json.Marshal(map[string]any{"summary": "applied scripted edit", "files_changed": changed, "notes": "fake worker", "tests_to_run": []string{"node --test"}})
+	return string(b)
+}
+
+const opinionJSON = `{"position":"Use cursor pagination for the 25,000-pin endpoint; offset is O(n) at depth.","assumptions":["pins are sorted by id"],"risks":["cursor invalidation on deletes"],"complexity":"medium","evidence":["src/paginate.js:14 uses offset slicing"],"disagreements":[],"test_to_settle":"benchmark page 50 latency for offset vs cursor","confidence":0.7}`
+
 func out(v any) {
 	b, _ := json.Marshal(v)
 	fmt.Println(string(b))
@@ -99,6 +132,12 @@ func claudeMain(args []string) {
 		out(assistant)
 		out(rl)
 		out(success(goodFindings))
+	case "change":
+		out(initEv)
+		out(success(changeReport(applyEdits())))
+	case "opinion":
+		out(initEv)
+		out(success(opinionJSON))
 	case "out_of_order":
 		out(assistant)
 		out(rl)
@@ -194,6 +233,14 @@ func codexMain(args []string) {
 		out(turnStarted)
 		out(map[string]any{"type": "item.started", "item": map[string]any{"id": "item_0", "type": "reasoning", "text": "thinking"}})
 		out(final(goodFindings))
+		out(done)
+	case "change":
+		out(thread)
+		out(final(changeReport(applyEdits())))
+		out(done)
+	case "opinion":
+		out(thread)
+		out(final(strings.Replace(opinionJSON, "Use cursor pagination", "Keep offset pagination but add an index and viewport loading", 1)))
 		out(done)
 	case "quota":
 		out(thread)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -26,7 +27,8 @@ func newDelegateCmd(app *App) *cobra.Command {
 	var (
 		from, to, root, model, profile string
 		files                          []string
-		readOnly, yes, preview         bool
+		readOnly, yes, preview, write  bool
+		worktreeName                   string
 		timeout                        time.Duration
 	)
 	cmd := &cobra.Command{
@@ -36,8 +38,14 @@ func newDelegateCmd(app *App) *cobra.Command {
   fusion delegate --from claude --to codex --read-only --preview --file src/paginate.js "Find the failing boundary"`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if write {
+				if readOnly {
+					return exitf(ExitUsage, "choose either --read-only or --write")
+				}
+				return delegateWrite(cmd.Context(), app, to, worktreeName, args[0], model, timeout, yes)
+			}
 			if !readOnly {
-				return exitf(ExitUsage, "only read-only delegation is available: pass --read-only")
+				return exitf(ExitUsage, "pass --read-only for a review, or --write --worktree NAME for a change in a Fusion worktree")
 			}
 			if root == "" {
 				var err error
@@ -68,6 +76,9 @@ func newDelegateCmd(app *App) *cobra.Command {
 				Deny: eff.Denied, MaxFileBytes: eff.MaxFileBytes, ExpectPlan: expectPlan(eff, to),
 			}
 			prep, err := ctl.Prepare(ctx, req)
+			if ctx.Err() != nil {
+				return &ExitError{Code: ExitCancelled, Err: fmt.Errorf("cancelled before anything was sent")}
+			}
 			if err != nil {
 				return exitf(ExitUsage, "%v", err)
 			}
@@ -131,6 +142,8 @@ func newDelegateCmd(app *App) *cobra.Command {
 	f.DurationVar(&timeout, "timeout", 10*time.Minute, "worker deadline")
 	f.StringVar(&model, "model", "", "model override passed to the worker CLI")
 	f.StringVar(&profile, "profile", "", "worker profile: isolated | native-readonly (default from trust config, else isolated)")
+	f.BoolVar(&write, "write", false, "let the worker edit files, only inside --worktree (never your checkout)")
+	f.StringVar(&worktreeName, "worktree", "", "Fusion worktree for --write (see `fusion worktree add`)")
 	_ = cmd.MarkFlagRequired("to")
 	return cmd
 }
@@ -248,4 +261,54 @@ func orUnknown(s string) string {
 		return "unknown"
 	}
 	return s
+}
+
+// delegateWrite runs a change task inside a Fusion-owned worktree.
+func delegateWrite(ctx context.Context, app *App, to, wtName, objective, model string, timeout time.Duration, yes bool) error {
+	if wtName == "" {
+		return exitf(ExitUsage, "--write requires --worktree NAME: writers never edit your checkout (create one with `fusion worktree add`)")
+	}
+	m, st, err := worktreeManager()
+	if err != nil {
+		return err
+	}
+	w, err := m.Get(ctx, "", wtName)
+	st.Close()
+	if err != nil {
+		return exitf(ExitUsage, "%v", err)
+	}
+	if w.Owner != "" && w.Owner != to {
+		return exitf(ExitUsage, "worktree %s is owned by %s, not %s", w.Name, w.Owner, to)
+	}
+	if _, _, r, err := resolveRepo(ctx, w.RepoRoot); err == nil && r != nil && r.Policy == "read" {
+		return exitf(ExitBlocked, "repo %s is read-only in the workspace manifest", r.Name)
+	}
+	cfg, err := app.loadConfig()
+	if err != nil {
+		return err
+	}
+	eff, err := config.Resolve(cfg, w.RepoRoot)
+	if err != nil {
+		return exitf(ExitUsage, "%v", err)
+	}
+	var cons []string
+	if len(w.Owns) > 0 {
+		cons = append(cons, "Owned files (the only files you may edit or create): "+strings.Join(w.Owns, ", "))
+	}
+	var paths []string
+	for _, o := range w.Owns {
+		if fi, err := os.Lstat(filepath.Join(w.Path, filepath.FromSlash(o))); err == nil && fi.Mode().IsRegular() {
+			paths = append(paths, o)
+		}
+	}
+	sctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	req := controller.DelegateRequest{From: "", To: to, Root: w.Path, Paths: paths, Objective: objective, Kind: "change",
+		Profile: provider.Write, WorkDir: w.Path, Constraints: cons, Timeout: timeout, Model: model, Deny: eff.Denied, ExpectPlan: expectPlan(eff, to)}
+	m2, st2, err := worktreeManager()
+	if err != nil {
+		return err
+	}
+	defer st2.Close()
+	return runDelegation(sctx, app, cfg, req, yes, cfg.MaxWorkers, func(t task.Task) error { return printChangeTask(app, t, m2, w) })
 }

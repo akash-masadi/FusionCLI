@@ -76,28 +76,39 @@ fusion resume t-…                    # re-run an interrupted/rate-limited read
 fusion resume --agent claude <session-id>           # prints the native same-provider resume command
 ```
 
+## Parallel work (M4)
+
+```
+cd workspace-with-fusion.workspace.toml
+fusion worktree add api-x --repo api --owner claude --owns src/handler.js
+fusion delegate --write --worktree api-x --to claude --yes "…"
+fusion worktree diff api-x; fusion conflicts api-x api-y
+fusion integrate --check api-x web-x      # throwaway trees, repo tests and contract test, never merges
+fusion worktree export api-x && fusion worktree remove api-x
+fusion review --agent codex --base main
+fusion debate "question" --file F --settle "benchmark cmd"
+```
+
 ## Known issues
 
 - An idempotent duplicate returns the earlier task, completed results included. That is intended, but a user who wants a fresh opinion must change the objective or files. A `--fresh` flag is not implemented.
 - `fusion delegate` waits in the foreground. Detaching (`--detach`) is not implemented; MCP leads get async handles instead.
 - Claude worker progress shows only final assistant text (no partial streaming); acceptable for short reviews.
 
-## Exact next 3 tasks (M4)
+## Exact next 3 tasks (M5)
 
-1. **`fusion review --agent claude|codex --base main [--file F]...`:**
-   - Build the packet from `gitx.DiffBase(root, base)` (scanned), plus the changed files from `gitx.ChangedFiles`, capped.
-   - Submit through `Service` with `Kind: "review"`.
-   - `findings.Verify` already accepts diff references.
-   - Add CLI and service tests with fakes.
-2. **`fusion debate "question" [--file F]...`:**
-   - Freeze one packet. Run claude and codex workers in parallel with `max_workers=2` (CLI-only exception, ADR-008), using `Kind: "proposal"` and a proposal schema (`approach`, `assumptions`, `risks`, `complexity`, `evidence`, `test_to_settle`).
-   - Neither worker sees the other's proposal until both finish.
-   - Then one critique round (`Kind: "critique"`, each gets the other's proposal as a Fact).
-   - Report agreements and disagreements. `--settle "cmd"` runs a command and reports its exit code without picking a winner.
-3. **Workspaces and worktrees:**
-   - `internal/workspace`: `fusion.workspace.toml` loader with repos, `policy=read|write`, test and `depends_on`.
-   - `fusion worktree add|list|diff|export|remove`. `remove` refuses when there are unexported changes.
-   - `fusion conflicts W1 W2`: overlapping paths/hunks.
-   - `fusion integrate --check`.
-   - `fixtures/make-multirepo-fixture.sh` (legacy-api read-only, api, web, shared `PinPage` contract, intentional conflict).
-   - Write delegation into a worktree (`--write --worktree W`).
+1. **`internal/provider/agy`** (Antigravity CLI `agy` 1.4.7):
+   - `Discover`: `agy --version`. Login is unknown and has no documented non-billable status command, so report `logged_in=unknown`.
+   - `Run`: `agy -p --output-format stream-json --mode plan --json-schema <inline> --print-timeout <deadline>`, with the prompt on stdin if supported (otherwise as an argument; verify with `agy --help`). Parse `init`, `step_update` and `result{status,structured_output,usage}`.
+   - Statuses `SUCCESS|ERROR|CANCELED|INTERRUPTED|WAITING`. Soft-denied approvals arrive as exit 0 plus a stderr notice, so treat stderr denials as `permission_denied`.
+   - Add a fake persona `agy` and contract tests. Register it **disabled**: `cfg.Providers.agy.enabled=false`, and `fusion trust --allow agy` requires `--enable-agy` plus the subscription-only check that `GEMINI_API_KEY`/`GOOGLE_API_KEY` are absent.
+2. **`internal/provider/deepseek`**, an `Endpoint` (review-only, no tools):
+   - OpenAI-compatible `POST /chat/completions` with `response_format` JSON and the findings schema in the prompt.
+   - The key is read at call time from the env var named in config, never stored.
+   - Metered profile only, with a model allowlist and per-task input/output caps.
+   - Contract tests against `httptest` covering 200 streaming and non-streaming, 401, 402 (quota), 429 (throttle) and malformed JSON.
+3. **Metered profile and ledger:**
+   - Migration `0004_usage.sql` (task_id, route, provider_reported tokens, estimated cost, day).
+   - Per-task and daily caps enforced before dispatch.
+   - `fusion usage` shows observed vs estimated usage, Codex windows (app-server) and Claude windows (last `rate_limit_event`), with unknowns shown as unknown.
+   - Write `docs/ADDING_A_PROVIDER.md`.

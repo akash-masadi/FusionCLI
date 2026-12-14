@@ -70,7 +70,7 @@ func (s *Service) Submit(ctx context.Context, req DelegateRequest, idemKey strin
 	if err != nil {
 		return SubmitResult{}, err
 	}
-	if len(prep.Packet.Files) == 0 && prep.Packet.Diff == "" {
+	if len(prep.Packet.Files) == 0 && prep.Packet.Diff == "" && prep.Request.Kind != "change" {
 		return SubmitResult{Prepared: prep}, ErrEmptyPacket
 	}
 	if idemKey == "" {
@@ -183,11 +183,10 @@ func (s *Service) runLoop(id string, prep *Prepared) {
 	}
 	out, err := s.Ctl.Execute(ctx, prep, sink)
 	if err == nil {
-		rj, _ := json.Marshal(out.Result)
 		runj, _ := json.Marshal(out.Run)
-		rs, runs := string(rj), string(runj)
+		rs, runs := string(out.Stored), string(runj)
 		_, _ = s.Store.Transition(bg, id, store.Update{To: task.Completed, Attempt: attempt, ResultJSON: &rs, RunJSON: &runs,
-			Reason: fmt.Sprintf("%d findings", len(out.Result.Findings))})
+			Reason: fmt.Sprintf("%s: %d item(s)", prep.Request.Kind, out.Count)})
 		return
 	}
 	class := provider.ClassOf(err)
@@ -331,7 +330,7 @@ func short(s string) string {
 func Decoded(t task.Task) (*findings.Result, *provider.RunResult) {
 	var r *findings.Result
 	var run *provider.RunResult
-	if t.ResultJSON != "" {
+	if t.ResultJSON != "" && t.Kind != "proposal" && t.Kind != "critique" && t.Kind != "change" {
 		r = &findings.Result{}
 		if json.Unmarshal([]byte(t.ResultJSON), r) != nil {
 			r = nil

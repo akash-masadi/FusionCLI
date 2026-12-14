@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 
@@ -14,6 +15,12 @@ import (
 func workerDir(p *Prepared) (string, func(), error) {
 	if p.Request.Profile == provider.NativeReadOnly {
 		return p.Packet.Root, func() {}, nil
+	}
+	if p.Request.Profile == provider.Write {
+		if p.Request.WorkDir == "" {
+			return "", func() {}, errors.New("write profile requires a worktree directory")
+		}
+		return p.Request.WorkDir, func() {}, nil
 	}
 	dir, err := os.MkdirTemp("", "fusion-snapshot-")
 	if err != nil {

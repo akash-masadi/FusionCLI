@@ -134,6 +134,9 @@ func Args(req provider.RunRequest) []string {
 		"--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`,
 		"--no-session-persistence"}
 	switch req.Profile {
+	case provider.Write:
+		// Edit tools only (no shell): the worker cannot run arbitrary commands.
+		args = append(args, "--tools", "Read,Edit,Write,Grep,Glob", "--allowedTools", "Read,Edit,Write,Grep,Glob", "--permission-mode", "acceptEdits")
 	case provider.NativeReadOnly:
 		args = append(args, "--tools", "Read,Grep,Glob", "--allowedTools", "Read,Grep,Glob", "--permission-mode", "dontAsk")
 	default: // Isolated: no tools at all, no customizations; only stdin bytes are visible.

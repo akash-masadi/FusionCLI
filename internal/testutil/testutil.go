@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -72,7 +73,7 @@ func FakeAgent(t testing.TB, persona string, vars ...string) string {
 func shellQuoteKV(kv string) string {
 	for i := 0; i < len(kv); i++ {
 		if kv[i] == '=' {
-			return kv[:i] + "='" + kv[i+1:] + "'"
+			return kv[:i] + "='" + strings.ReplaceAll(kv[i+1:], "'", `'\''`) + "'"
 		}
 	}
 	return kv

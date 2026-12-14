@@ -2,7 +2,7 @@
 
 ## Current milestone
 
-**M4: review against a base, debate, workspaces/worktrees, parallel work.** M1–M3 are complete and verified.
+**M5: provider expansion (agy adapter, DeepSeek review endpoint, metered profile), all disabled by default.** M1–M4 are complete and verified.
 
 ## Completed
 
@@ -41,6 +41,23 @@
 | Canary never sent | **verified** for Fusion-supplied bytes. `.env` was withheld in the CLI run; the packet held only 2 files | **verified** for Fusion-supplied bytes (isolated Claude worker has no tools) |
 | Intervention needed | none (`--allowedTools` given for headless mode) | per-invocation `-c ...fusion_delegate.approval_mode="approve"` for headless mode |
 
+- **M4:**
+  - Result kinds: findings, opinions (proposal/critique), change reports.
+  - `fusion review --agent X --base B` (merge-base diff plus changed files, scanned).
+  - `fusion debate` (frozen identical packet, blind parallel round, one critique round, `--settle`).
+  - `internal/workspace`: manifest with read/write policy, deps and cycles; worktree add/list/diff/export/remove that never loses unexported work; ownership violations from the real git diff; conflicts via `git apply --check`; `integrate --check` in throwaway trees with repo tests, contract test and read-only fingerprint.
+  - `fusion delegate --write --worktree` (ADR-015).
+  - `fixtures/make-multirepo-fixture.sh` (legacy-api read-only, api, web, contract test).
+  - Fixed: Ctrl-C during preflight now reports cancelled (it was reported as a policy block); test-wrapper quoting.
+
+## M4 live proof (2026-12-14)
+
+| Scenario | Result |
+|---|---|
+| `fusion debate "Compare cursor pagination and viewport loading…" --file src/paginate.js --file src/pins.js --settle "<offset benchmark>"` | 4 subscription calls; proposals ran **in parallel** from one frozen packet (`a58116f4b877`); 57.9 s total. Both found the off-by-one bug and the per-call dataset rebuild. Critique round: Claude disputed cursor-for-speed (sequential round trips vs parallel offset/bulk); Codex disputed Claude's unsupported "10×" first-render claim and confounded page sizes. Settle command exit 0 ("50 offset pages 0.118 ms" in-memory; no network or render timing inferred). No winner picked. |
+| Parallel typed change across repos: `worktree add` api (owner claude) and web (owner codex), then `delegate --write` each | Claude edited `src/contract.js` and `src/handler.js` (add `hasNext`); Codex edited `src/client.js` (use `resp.hasNext`). Actual git changes matched ownership. `integrate --check`: api test ok, web test ok, contract ok, legacy-api unchanged, PASS. User checkouts: 0 changes. Writers ran sequentially (`max_workers=1`) in isolated worktrees. |
+| Intentional conflict (fake writers) | `fusion conflicts api-hasnext api-other` → overlapping `src/handler.js`, patches do not apply together (exit 1). Web-only change → contract test fails ("web reads hasNext but api does not produce it"). |
+
 ## M3 live proof: interrupt after edit, restart under the other provider (2026-12-14)
 
 | Step | Result | Mode |
@@ -58,14 +75,14 @@ Native features retained by **leads**: CLAUDE.md, user hooks, plugins and MCP se
 ## Next
 
 1. M4: review `--base`, debate, worktrees, parallel/conflict detection, multi-repo fixture.
-3. M5: agy adapter and DeepSeek endpoint (disabled, contract tests). M6: UX, benchmarks, packaging.
+2. M6: UX (`tasks --watch`, `usage`, `data export/delete`), benchmarks, packaging, clean-install test, final docs.
 
 ## Live-run budget (user-approved: ~10 short runs per CLI, synthetic fixture only)
 
 | CLI | Used | Runs |
 |---|---|---|
-| Claude | 6 | P2, P3 probes; M1 delegate; M2 headless lead; M2 worker (from Codex lead); M3 interrupted lead |
-| Codex | 5 inference + 2 non-inference | P4 probe; M2 CLI delegate; M2 lead (blocked by approval); M2 lead (success); M3 handoff lead; P1 and `doctor` account reads |
+| Claude | 9 | P2, P3 probes; M1 delegate; M2 headless lead; M2 worker; M3 interrupted lead; M4 debate ×2; M4 api writer |
+| Codex | 8 inference + 2 non-inference | P4 probe; M2 CLI delegate; M2 lead ×2 (one blocked by approval); M3 handoff lead; M4 debate ×2; M4 web writer; P1 and `doctor` account reads |
 
 Observed quota (provider-reported, 2026-12-14 ~17:10 local): Claude five_hour 59%. Codex 5h 28% before the M2 runs.
 
@@ -82,12 +99,12 @@ Observed quota (provider-reported, 2026-12-14 ~17:10 local): Claude five_hour 59
 
 ## Last verified state
 
-- Commit: `git log -1` ("M3: checkpoints, verified handoff, resume, failure simulations").
+- Commit: `git log -1` ("M4: review, debate, worktrees, parallel writes, conflicts, integration checks").
 - Commands (go1.27.5 darwin/arm64), all passing:
   ```
   gofmt -l .                       # no output
   go vet ./...                     # ok
-  go test -count=1 ./...           # ok: checkpoint cli config controller findings handoff mcpserver packet policy proc provider/claude provider/codex redact store task
+  go test -count=1 ./...           # ok: checkpoint cli config controller findings handoff mcpserver packet policy proc provider/claude provider/codex redact store task workspace
   go test -race -count=1 ./...     # ok (same); found and fixed 2 real bugs: stderr write race, queued-cancel state
   .toolchain/bin/staticcheck ./... # ok
   ```

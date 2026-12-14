@@ -232,3 +232,23 @@ The spec's §12 file names collide with this brief's names on macOS's case-insen
 **Consequences.**
 - Interactive users see one native approval per delegation in Codex, and in Claude Code unless the tool is allowed. That approval is the "preview before sharing" moment; the tool result also carries the packet manifest.
 - Two independent gates must both pass: the user's out-of-band `fusion trust`, and the host's approval.
+
+---
+
+## ADR-015: Writes happen only in Fusion-owned worktrees; integration is check-only; debate never picks a winner
+
+**Context.** Spec §8–9 calls for one writer per workspace, worktrees for concurrent writers, explicit file ownership, conflict reporting, reversible patch export, and "never blindly merge". The architecture review (risk #6) adds: never replay uncertain writes.
+
+**Decision.**
+- `fusion delegate --write` requires `--worktree NAME`. The worktree lives under Fusion's state dir on a `fusion/<name>` branch, so the user's checkout is never a write target. It is CLI-only (explicit human), not exposed through MCP. Read-only workspace repos are refused.
+- The Claude write worker gets `Read,Edit,Write,Grep,Glob` with **no Bash**. The Codex write worker uses `--sandbox workspace-write` with the worktree as its cwd.
+- After a write, Fusion reads the **actual** changed files from git and compares them with the worktree's `--owns`. The worker's self-report is shown as untrusted.
+- `fusion worktree remove` refuses while the current patch differs from the last export (`--force` discards). `export` writes a `git apply`-able patch, which makes the work reversible.
+- `fusion integrate --check` applies patches onto their base in throwaway detached worktrees, in dependency order, then runs each repo's test and the workspace contract test with `FUSION_REPO_<NAME>` pointing at the integrated trees. It fingerprints read-only repos before and after. Nothing is merged into real branches. There is no `integrate` without `--check`.
+- `fusion conflicts A B` reports overlapping files plus a real `git apply --check` of B on top of A.
+- `fusion debate` freezes one packet (digest asserted equal for both agents), runs one blind round in parallel (two worker slots, CLI-only, ADR-008), then one critique round. `--settle` runs a user command and reports its exit code. Fusion never chooses a winner.
+
+**Consequences.**
+- Writes need an explicit worktree step. Worktrees share git metadata and are not sandboxes; this is disclosed on `worktree add`.
+- The default `max_workers=1` serialises writers: "parallel" means isolated, independent changes rather than simultaneous runs, unless `max_workers` is raised.
+- Codex `workspace-write` allows reads anywhere (ADR-005 disclosure applies).

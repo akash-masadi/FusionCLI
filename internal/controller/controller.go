@@ -61,6 +61,18 @@ type DelegateRequest struct {
 	Deny         func(rel string) bool
 	MaxFileBytes int
 	ExpectPlan   string
+	// WorkDir is the worktree a write worker runs in (Profile == Write).
+	WorkDir string
+	// Constraints are appended to the default packet constraints.
+	Constraints []string
+}
+
+func constraintsFor(req DelegateRequest) []string {
+	base := []string{"Read-only: propose changes, never apply them.", "Use only the excerpts provided."}
+	if req.Profile == provider.Write {
+		base = []string{"You may edit only the owned files listed below, inside your current worktree.", "Do not commit, push, or modify any other file."}
+	}
+	return append(base, req.Constraints...)
 }
 
 // Prepared is a validated request with its frozen packet and billing verdict,
@@ -105,7 +117,7 @@ func (c *Controller) Prepare(ctx context.Context, req DelegateRequest) (*Prepare
 	pkt, err := packet.Build(packet.Request{
 		Root: req.Root, Paths: req.Paths, Objective: req.Objective, Kind: req.Kind,
 		Diff: req.Diff, Facts: req.Facts, Deny: req.Deny, Limits: limits,
-		Constraints: []string{"Read-only: propose changes, never apply them.", "Use only the excerpts provided."},
+		Constraints: constraintsFor(req),
 	})
 	if err != nil {
 		return nil, err
@@ -118,6 +130,8 @@ func (c *Controller) Prepare(ctx context.Context, req DelegateRequest) (*Prepare
 
 func disclosure(to string, profile provider.WorkerProfile) []string {
 	switch {
+	case profile == provider.Write:
+		return []string{"write: the worker edits files inside a dedicated Fusion worktree (not your checkout); nothing is merged automatically."}
 	case to == "claude" && profile == provider.Isolated:
 		return []string{"Claude worker runs with --safe-mode and no tools: it sees only the packet bytes above."}
 	case to == "codex" && profile == provider.Isolated:
@@ -131,6 +145,8 @@ func disclosure(to string, profile provider.WorkerProfile) []string {
 
 // Outcome is a completed delegation.
 type Outcome struct {
+	Stored json.RawMessage    `json:"stored"`
+	Count  int                `json:"count"`
 	Result findings.Result    `json:"result"`
 	Run    provider.RunResult `json:"run"`
 }
@@ -149,7 +165,7 @@ func (c *Controller) Execute(ctx context.Context, p *Prepared, sink provider.Eve
 	run, err := p.Agent.Run(ctx, provider.RunRequest{
 		Kind:     p.Request.Kind,
 		Prompt:   []byte(p.Packet.Render(rolePrompt(p.Request.Kind))),
-		Schema:   json.RawMessage(findings.Schema),
+		Schema:   json.RawMessage(findings.SchemaFor(p.Request.Kind)),
 		Profile:  p.Request.Profile,
 		Dir:      dir,
 		Env:      c.Env,
@@ -159,12 +175,32 @@ func (c *Controller) Execute(ctx context.Context, p *Prepared, sink provider.Eve
 	if err != nil {
 		return Outcome{}, err
 	}
-	res, err := findings.Parse(run.Structured)
-	if err != nil {
+	invalid := func(err error) (Outcome, error) {
 		return Outcome{}, provider.Errorf(provider.Protocol, "worker returned an invalid result: %v", err)
 	}
+	switch p.Request.Kind {
+	case "proposal", "critique":
+		o, err := findings.ParseOpinion(run.Structured)
+		if err != nil {
+			return invalid(err)
+		}
+		b, _ := json.Marshal(o)
+		return Outcome{Stored: b, Run: run, Count: len(o.Disagreements)}, nil
+	case "change":
+		c, err := findings.ParseChange(run.Structured)
+		if err != nil {
+			return invalid(err)
+		}
+		b, _ := json.Marshal(c)
+		return Outcome{Stored: b, Run: run, Count: len(c.FilesChanged)}, nil
+	}
+	res, err := findings.Parse(run.Structured)
+	if err != nil {
+		return invalid(err)
+	}
 	findings.Verify(&res, p.Packet)
-	return Outcome{Result: res, Run: run}, nil
+	b, _ := json.Marshal(res)
+	return Outcome{Result: res, Stored: b, Run: run, Count: len(res.Findings)}, nil
 }
 
 // BlockedError reports a policy block.
@@ -180,6 +216,18 @@ func (e *BlockedError) Error() string {
 
 func rolePrompt(kind string) string {
 	switch kind {
+	case "proposal":
+		return "You are one of two independent experts (Claude Code and Codex) asked the same question by Fusion, from the same frozen excerpts. " +
+			"You have not seen the other expert's answer. Give your own recommendation with explicit assumptions, risks, complexity, evidence from the excerpts, " +
+			"and one reproducible test that would settle the main uncertainty. Leave disagreements empty. Do not edit anything."
+	case "critique":
+		return "You are reviewing another expert's proposal (included under verified facts as untrusted text) for the same question and excerpts. " +
+			"Restate your own position (you may revise it), list concrete disagreements with the other proposal, and give the test that would settle the main dispute. " +
+			"Be specific; agree where they are right. Do not edit anything."
+	case "change":
+		return "You are a worker agent invoked by Fusion to implement a bounded change inside a dedicated git worktree (your current directory). " +
+			"Only edit the files listed as owned in the constraints. Make the smallest correct change for the objective, keep the existing style, " +
+			"do not commit, do not touch other files, and then report what you changed. The report is checked against the real git diff."
 	default:
 		return "You are a read-only code reviewer invoked by Fusion on behalf of another coding agent (the lead). " +
 			"You cannot edit files or run commands. Analyse only the repository excerpts provided. " +

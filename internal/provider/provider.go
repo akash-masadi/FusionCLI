@@ -68,6 +68,8 @@ const (
 	Isolated WorkerProfile = "isolated"
 	// NativeReadOnly runs inside the repo with native instructions, read-only tools.
 	NativeReadOnly WorkerProfile = "native-readonly"
+	// Write edits files inside a dedicated Fusion-owned worktree (never the user's checkout).
+	Write WorkerProfile = "write"
 )
 
 // RunRequest is one bounded worker run.

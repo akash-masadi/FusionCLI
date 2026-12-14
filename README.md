@@ -19,11 +19,16 @@ Early development (see [docs/PROGRESS.md](docs/PROGRESS.md)). Working and verifi
 | `fusion checkpoint --owns F --next "…"` | Records the working-tree state as content hashes (not a backup) and the task's next step. |
 | `fusion handoff --to claude\|codex [--exec\|--print]` | Rebuilds a verified handoff from the actual working tree: edits already applied (do not repeat), your unrelated changes (do not modify), test state, next action. No transcript. |
 | `fusion resume <task-id>` | Re-runs an interrupted or rate-limited read-only task from its frozen packet. |
+| `fusion review --agent codex --base main` | Read-only review of your branch's changes. |
+| `fusion debate "question" --file F [--settle CMD]` | Both agents answer the same frozen input blind, then critique each other once. No winner is picked; `--settle` runs your test or benchmark as evidence. |
+| `fusion worktree add\|list\|diff\|export\|remove` | Fusion-owned git worktrees for writers (outside your repo). Removal refuses to lose unexported work. |
+| `fusion delegate --write --worktree W --to X "…"` | Lets a worker edit inside a Fusion worktree only. Fusion checks the real git diff against the declared file ownership. |
+| `fusion conflicts A B`, `fusion integrate --check A B…` | Detects overlapping edits; applies patches in throwaway trees and runs repo and contract tests. Never merges. |
 | `fusion providers --capabilities` | Evidence-graded capability matrix; lists routes that aren't implemented, with the reason. |
 
 Inside Claude Code or Codex, the lead calls the `fusion_delegate` tool, gets findings back, verifies them and makes the edit itself.
 
-Review against a base branch, debate and worktrees are next.
+Optional providers (Antigravity, DeepSeek) and packaging are next.
 
 ## Install (from source)
 

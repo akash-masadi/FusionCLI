@@ -182,7 +182,11 @@ func stripSecrets(s string) string {
 
 // Args builds the worker argv.
 func Args(req provider.RunRequest, schemaPath string) []string {
-	args := []string{"exec", "--json", "--sandbox", "read-only", "--ephemeral", "--skip-git-repo-check"}
+	sandbox := "read-only"
+	if req.Profile == provider.Write {
+		sandbox = "workspace-write" // writes confined to the worktree cwd by Seatbelt
+	}
+	args := []string{"exec", "--json", "--sandbox", sandbox, "--ephemeral", "--skip-git-repo-check"}
 	if req.Profile != provider.NativeReadOnly {
 		args = append(args, "--ignore-user-config", "--ignore-rules")
 	}
