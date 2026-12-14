@@ -1,6 +1,6 @@
 # Fusion architecture
 
-Status: the target design. Each section is marked with the milestone that delivers it (see [PLAN.md](PLAN.md)). Evidence lives in `docs/research/`, and the reasons behind each choice are in [DECISIONS.md](DECISIONS.md).
+Status: **as built** (M1–M6 complete). Milestone tags show where each part landed (see [PLAN.md](PLAN.md)). Evidence lives in `docs/research/`, and the reasons behind each choice are in [DECISIONS.md](DECISIONS.md).
 
 ## 1. What Fusion is (and is not)
 
@@ -115,7 +115,7 @@ type Endpoint interface {
 - block unknown billing in Preflight;
 - register the provider only when it is enabled in config.
 
-**Plugins**: Fusion's extension surface is the provider interface (compiled in) plus *recipes* (M6). There is no dynamic code loading. Project-supplied recipes are untrusted data and can only narrow policy.
+**Plugins:** Fusion's extension surface is the compiled-in provider interface. There is no dynamic code loading. Named recipes were descoped (PLAN status note): the existing commands cover the named workflows, and project-supplied recipes would add an untrusted-input surface.
 
 ## 6. Task state machine
 

@@ -115,24 +115,23 @@ daily_usd_cap = 0.50
 
 ## Known issues
 
+- `fusion mcp` drops in-flight replies when its stdin closes immediately after a request (go-sdk behaviour). Real MCP hosts keep stdin open; one-shot piping must hold stdin open (see `scripts/clean-install-test.sh`).
+- One cancellation in 50 escalated to SIGTERM after the 3 s SIGINT grace (max 3.05 s, p90 27 ms). This is bounded and by design.
+- `max_workers=1` by default, so worktree writers run one after another unless you raise it.
 - An idempotent duplicate returns the earlier task, completed results included. That is intended, but a user who wants a fresh opinion must change the objective or files. A `--fresh` flag is not implemented.
 - `fusion delegate` waits in the foreground. Detaching (`--detach`) is not implemented; MCP leads get async handles instead.
 - Claude worker progress shows only final assistant text (no partial streaming); acceptable for short reviews.
 
-## Exact next 3 tasks (M6)
+## Exact next 3 tasks (improvements; the project is complete)
 
-1. **Benchmarks** (`bench/`, `make bench`), with machine, versions, sample count, median and p90 recorded in `docs/BENCHMARKS.md`:
-   - warm `fusion --version` startup;
-   - `fusion mcp` idle RSS and CPU over 60 s;
-   - a 5 MB diff packet build;
-   - 10,000 task events (store throughput);
-   - 50 repeated cancellations with a hanging fake (latency p50/p90, orphan count);
-   - controller overhead per delegation with a fake agent.
-2. **UX:**
-   - `fusion tasks --watch` (redraw only on change, NO_COLOR, narrow terminals);
-   - `fusion data export [--task]` and `fusion data delete [--task|--older-than]` (rows plus VACUUM, including WAL side files);
-   - a short receipt line on every command that runs a worker.
-3. **Packaging:**
-   - `Makefile` targets `build`, `test`, `race`, `lint`, `release` (darwin-arm64, linux-arm64, linux-amd64 with `-trimpath -ldflags "-s -w -X main.version=…"`, plus checksums);
-   - `scripts/clean-install-test.sh`: build into a temp GOBIN, run with temp HOME, state and config dirs, then doctor `--offline`, fixture preview, fake-agent delegate, checkpoint/handoff and cleanup;
-   - README install, uninstall and troubleshooting refresh; final completion report.
+1. **Per-CLI `fusion` skill / slash command (the highest-value next improvement).**
+   - `fusion setup --write --skills` writes project-local `.claude/skills/fusion-review/SKILL.md` and an equivalent Codex skill under `.agents/skills/` (check Codex's current skill path with `codex debug` or the docs first).
+   - The skill tells the lead when and how to call `fusion_delegate`, `fusion_status` and `fusion_checkpoint`, and to verify findings.
+   - Keep it project-local, removable with `--remove`, and never global.
+   - Test: setup writes the files idempotently, remove deletes only Fusion's files.
+2. **Baseline and drift guards.**
+   - (a) Run the same fixture review through OpenAI's installed Codex plugin (`/codex:review`, interactive, needs user approval) and record time, findings and disclosure next to Fusion's numbers in BENCHMARKS.md.
+   - (b) `fusion doctor --schema`: run `codex app-server generate-json-schema` into a temp dir and diff the methods and notifications Fusion uses (`initialize`, `account/read`, `account/rateLimits/read`, `config/read`) against `testdata/codex-schema-pins.json`. Warn on drift.
+3. **Linux verification and the `packet` perf nit.**
+   - Run `scripts/clean-install-test.sh` on Linux arm64/amd64. Owner identity uses `ps -o lstart=`, which works on procps; confirm it.
+   - Replace per-file `git check-ignore` calls with a single `git check-ignore --stdin -z` (packet build is 16 ms/op today).

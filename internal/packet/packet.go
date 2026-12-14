@@ -98,10 +98,11 @@ func Build(req Request) (*Packet, error) {
 	}
 	used := len(req.Objective)
 	if req.Diff != "" {
-		if reason := ScanContent([]byte(req.Diff)); reason != "" {
+		// size first: scanning a huge diff only to drop it would waste time
+		if used+len(req.Diff) > req.Limits.MaxPacketBytes {
+			p.Omitted = append(p.Omitted, Omitted{Path: "(diff)", Reason: fmt.Sprintf("diff too large (%d bytes); narrow it with --file or a smaller base", len(req.Diff))})
+		} else if reason := ScanContent([]byte(req.Diff)); reason != "" {
 			p.Omitted = append(p.Omitted, Omitted{Path: "(diff)", Reason: reason})
-		} else if used+len(req.Diff) > req.Limits.MaxPacketBytes {
-			p.Omitted = append(p.Omitted, Omitted{Path: "(diff)", Reason: fmt.Sprintf("diff too large (%d bytes)", len(req.Diff))})
 		} else {
 			p.Diff = req.Diff
 			used += len(req.Diff)

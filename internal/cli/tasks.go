@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -26,8 +29,9 @@ func openStore() (*store.Store, error) {
 }
 
 func newTasksCmd(app *App) *cobra.Command {
-	var all bool
+	var all, watch bool
 	var limit int
+	var interval time.Duration
 	cmd := &cobra.Command{
 		Use:   "tasks",
 		Short: "List Fusion tasks for this project (or --all)",
@@ -44,6 +48,9 @@ func newTasksCmd(app *App) *cobra.Command {
 					return err
 				}
 			}
+			if watch {
+				return watchTasks(cmd, app, st, f, interval)
+			}
 			ts, err := st.List(cmd.Context(), f)
 			if err != nil {
 				return err
@@ -54,23 +61,14 @@ func newTasksCmd(app *App) *cobra.Command {
 				}
 				return writeJSON(app.Stdout, ts)
 			}
-			if len(ts) == 0 {
-				fmt.Fprintln(app.Stdout, "no tasks")
-				return nil
-			}
-			fmt.Fprintf(app.Stdout, "%-16s %-6s→%-6s %-16s %-8s %s\n", "ID", "FROM", "TO", "STATE", "AGE", "OBJECTIVE / REASON")
-			for _, t := range ts {
-				line := t.Objective
-				if t.State != task.Completed && t.Reason != "" {
-					line += "  [" + t.Reason + "]"
-				}
-				fmt.Fprintf(app.Stdout, "%-16s %-6s→%-6s %-16s %-8s %s\n", t.ID, orDash(t.From), t.To, t.State, age(t.CreatedAt), redact.OneLine(line, 90))
-			}
+			fmt.Fprint(app.Stdout, renderTasks(ts))
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "list tasks from every project")
 	cmd.Flags().IntVar(&limit, "limit", 20, "maximum tasks")
+	cmd.Flags().BoolVar(&watch, "watch", false, "keep refreshing (redraws only when something changes; Ctrl-C to stop)")
+	cmd.Flags().DurationVar(&interval, "interval", time.Second, "refresh interval for --watch")
 	cmd.AddCommand(&cobra.Command{
 		Use:   "show <task-id>",
 		Short: "Show a task: packet, events, findings and execution receipt",
@@ -196,4 +194,45 @@ func age(t time.Time) string {
 		return fmt.Sprintf("%dh", int(d.Hours()))
 	}
 	return fmt.Sprintf("%dd", int(d.Hours()/24))
+}
+
+// watchTasks redraws the task table only when it changes. On a terminal the
+// screen is cleared between frames; otherwise each changed frame is appended.
+func watchTasks(cmd *cobra.Command, app *App, st *store.Store, f store.ListFilter, every time.Duration) error {
+	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if every < 200*time.Millisecond {
+		every = 200 * time.Millisecond
+	}
+	tty := isTTY(os.Stdout) && app.Stdout == os.Stdout
+	last := "\x00unset" // sentinel: the first frame always draws
+	for {
+		ts, err := st.List(ctx, f)
+		if err != nil && ctx.Err() == nil {
+			return err
+		}
+		frame := renderTasks(ts)
+		if app.JSON {
+			b, _ := json.Marshal(ts)
+			frame = string(b) + "\n"
+		}
+		// Redraw only when task state changes, not when the AGE column ticks.
+		sig := ""
+		for _, t := range ts {
+			sig += t.ID + string(t.State) + t.Reason + t.UpdatedAt.String() + ";"
+		}
+		if sig != last {
+			if tty && !app.JSON {
+				fmt.Fprint(app.Stdout, "\033[H\033[2J")
+				fmt.Fprintf(app.Stdout, "fusion tasks — %s (Ctrl-C to stop)\n", time.Now().Format("15:04:05"))
+			}
+			fmt.Fprint(app.Stdout, frame)
+			last = sig
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(every):
+		}
+	}
 }

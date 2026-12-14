@@ -1,121 +1,169 @@
 # Progress
 
-## Current milestone
+## Current state
 
-**M6: UX, performance, packaging, docs.** M1–M5 are complete and verified.
+**All milestones (M1–M6) are complete and verified.** Fusion meets the definition of done, with the explicit descopes listed below. Work remaining is improvement, not completion (see HANDOFF.md, "Exact next 3 tasks").
 
 ## Completed
 
 - **Phase 1 research** (2026-12-14):
   - [competitors](research/competitors.md)
-  - [feasibility](research/feasibility.md)
+  - [feasibility](research/feasibility.md), including §15 implementation status
   - [stack](research/stack.md) (measured)
   - [architecture review](research/architecture-review.md) (GPT-6.3 Astra, adversarial)
   - [local observations and live probes](research/local-observations.md)
-- **Phase 2 design:** [ARCHITECTURE](ARCHITECTURE.md), [DECISIONS](DECISIONS.md) (ADR-001..014), [PLAN](PLAN.md).
-- **M1:** `fusion doctor`, `fusion delegate --to claude` (subscription-verified, isolated worker, safe packets, verified findings, process-group cancel).
+- **Phase 2 design:** [ARCHITECTURE](ARCHITECTURE.md), [DECISIONS](DECISIONS.md) (ADR-001..016; Astra debate in ADR-002), [PLAN](PLAN.md).
+- **M1:** `doctor`, `delegate --to claude` (subscription-verified, isolated worker, safe packets, verified findings, process-group cancel).
 - **M2:**
   - Codex worker (`exec --json` plus app-server preflight).
-  - SQLite task store (WAL, 0600, migrations, events, slots, orphan reconciliation).
-  - Task state machine.
+  - SQLite store and task state machine.
   - Durable `Service`: idempotency, global worker slot, cross-process cancel, shutdown → interrupted.
   - Trust config plus untrusted `fusion.toml` (intersect-only).
-  - MCP server `fusion mcp` (`fusion_delegate|status|cancel|tasks`, async ≤50 s waits, project-bound, recursion refused).
-  - Commands: `fusion setup`, `trust`, `tasks [show]`, `cancel`, `providers --capabilities`, `plan --dry-run`.
-  - **Live proof in both directions** (below).
+  - MCP server (`fusion_delegate|status|cancel|tasks`).
+  - Commands: `setup`, `trust`, `tasks`, `cancel`, `providers`, `plan --dry-run`.
+  - Live proof in both directions.
 - **M3:**
-  - `internal/gitx` (read-only git: external diff, textconv and hooks disabled).
-  - `internal/checkpoint` (content hashes only, sensitive paths size/mtime only, drift reconciliation; migration 0002).
-  - `internal/handoff` (verified facts, do-not-repeat, do-not-modify, test-state validity, next action, scanned diff).
-  - Commands: `fusion checkpoint [--owns --note --next --verified-test --exit --list]`, `fusion handoff --to X [--preview|--print|--exec]`, `fusion resume <task|session>`.
-  - MCP `fusion_checkpoint`; `Service.Resume` (frozen read-only packet, fresh preflight).
-  - Failure simulations through the CLI: quota, revoked auth, unknown billing, overage, context overflow, codex credits, API key in env, unavailable binary. Each checks the exit code, the task state, and that no fallback happened.
+  - Content-hash checkpoints and verified handoff (`--preview|--print|--exec`); `resume`; MCP `fusion_checkpoint`.
+  - Failure simulations through the CLI.
+  - Live cross-provider recovery.
+- **M4:**
+  - `review --base`, `debate` (blind parallel round, one critique round, `--settle`).
+  - Workspace manifest and Fusion-owned worktrees; write delegation in worktrees; ownership checks from the real git diff; conflicts; `integrate --check`.
+  - Live debate and live cross-repo parallel change.
+- **M5:**
+  - `agy` adapter and DeepSeek endpoint (both disabled by default, contract-tested).
+  - Metered usage ledger with atomic caps; `fusion usage`; ADDING_A_PROVIDER.md.
+- **M6:**
+  - `tasks --watch` (redraws only on state change).
+  - `data export|delete` (VACUUM plus WAL truncate).
+  - Benchmarks ([BENCHMARKS.md](BENCHMARKS.md)).
+  - `Makefile` (`gate`, `fuzz`, `bench`, `release`, `install-test`); cross-compiled release with checksums; `scripts/clean-install-test.sh`.
+  - Queue-worker fixture and live review (scenario 2); AGENTS.md and CLAUDE.md project guidance; final README.
+  - Fixed: oversized diffs are rejected before secret scanning (it cost 0.57 s per 5 MB).
 
-## M2 live proof (2026-12-14, synthetic fixture, user-approved budget)
+## M2 live proof: delegation in both directions (2026-12-14, synthetic fixture, user-approved budget)
 
 | Step | Claude lead → Codex worker | Codex lead → Claude worker |
 |---|---|---|
 | Lead receives objective, requests second opinion via documented interface (MCP `fusion_delegate`) | **automatic**: `claude -p` (native config, hooks and plugins loaded) called `mcp__fusion__fusion_delegate` | **automatic**: `codex exec` called `fusion.fusion_delegate`, then `fusion_status`. The first attempt was **blocked** by Codex's MCP approval policy; the fix is ADR-014 |
-| Worker gets minimal approved input, returns file, symbol, explanation, test | **automatic**: answered from durable task `t-a51cfbf4ea6a`. This was an idempotent replay of the identical CLI delegation run 1 min earlier, so Codex was not re-run. That CLI run: 9.7 s, HIGH `src/paginate.js:14 paginate`, verified, conf 1.0, fix `(page - 1) * pageSize`, test suggestion | **automatic**: fresh Claude worker, 11.4 s, `apiKeySource=none`, overage `rejected`, finding verified |
-| Lead verifies, applies one fix, runs test; unrelated files intact | **automatic**: lead read the code, made a 1-line edit, `node --test` 2/2 pass. `docs/notes.md` and `scratch.txt` sha256 unchanged | **automatic**: same. 1-line edit, 2/2 pass, unrelated sha256 unchanged |
-| Canary never sent | **verified** for Fusion-supplied bytes. `.env` was withheld in the CLI run; the packet held only 2 files | **verified** for Fusion-supplied bytes (isolated Claude worker has no tools) |
-| Intervention needed | none (`--allowedTools` given for headless mode) | per-invocation `-c ...fusion_delegate.approval_mode="approve"` for headless mode |
+| Worker gets minimal approved input, returns file, symbol, explanation, test | **automatic**: answered from durable task `t-a51cfbf4ea6a`. This was an idempotent replay of the identical CLI delegation run 1 min earlier, so Codex was not re-run. That CLI run: 9.7 s, HIGH `src/paginate.js:14 paginate`, verified, conf 1.0, fix `(page - 1) * pageSize` | **automatic**: fresh Claude worker, 11.4 s, `apiKeySource=none`, overage `rejected`, finding verified |
+| Lead verifies, applies one fix, runs test; unrelated files intact | **automatic**: 1-line edit, `node --test` 2/2 pass, `docs/notes.md` and `scratch.txt` sha256 unchanged | **automatic**: same |
+| Canary never sent | **verified** for Fusion-supplied bytes (`.env` withheld) | **verified** (isolated Claude worker has no tools) |
+| Intervention needed | none (`--allowedTools` for headless mode) | per-invocation `-c …fusion_delegate.approval_mode="approve"` for headless mode |
 
-- **M4:**
-  - Result kinds: findings, opinions (proposal/critique), change reports.
-  - `fusion review --agent X --base B` (merge-base diff plus changed files, scanned).
-  - `fusion debate` (frozen identical packet, blind parallel round, one critique round, `--settle`).
-  - `internal/workspace`: manifest with read/write policy, deps and cycles; worktree add/list/diff/export/remove that never loses unexported work; ownership violations from the real git diff; conflicts via `git apply --check`; `integrate --check` in throwaway trees with repo tests, contract test and read-only fingerprint.
-  - `fusion delegate --write --worktree` (ADR-015).
-  - `fixtures/make-multirepo-fixture.sh` (legacy-api read-only, api, web, contract test).
-  - Fixed: Ctrl-C during preflight now reports cancelled (it was reported as a policy block); test-wrapper quoting.
-
-- **M5:**
-  - `provider/agy`: documented stdin stream-json protocol, plan mode, sandbox; disabled; preflight needs the user's overage attestation.
-  - `provider/deepseek`: tool-free JSON review endpoint; disabled; metered profile, allowlist, caps, dated prices, key from a named env var.
-  - Usage ledger (migration 0004): atomic worst-case reservation against per-task and daily caps, settlement from provider-reported tokens.
-  - `fusion usage`.
-  - Optional providers registered only when enabled; deepseek `base_url` must be https.
-  - `docs/ADDING_A_PROVIDER.md`; feasibility §15 implementation status; ADR-016.
-  - No live runs: agy login unknown, no DeepSeek key (both are blockers listed below).
-
-## M4 live proof (2026-12-14)
-
-| Scenario | Result |
-|---|---|
-| `fusion debate "Compare cursor pagination and viewport loading…" --file src/paginate.js --file src/pins.js --settle "<offset benchmark>"` | 4 subscription calls; proposals ran **in parallel** from one frozen packet (`a58116f4b877`); 57.9 s total. Both found the off-by-one bug and the per-call dataset rebuild. Critique round: Claude disputed cursor-for-speed (sequential round trips vs parallel offset/bulk); Codex disputed Claude's unsupported "10×" first-render claim and confounded page sizes. Settle command exit 0 ("50 offset pages 0.118 ms" in-memory; no network or render timing inferred). No winner picked. |
-| Parallel typed change across repos: `worktree add` api (owner claude) and web (owner codex), then `delegate --write` each | Claude edited `src/contract.js` and `src/handler.js` (add `hasNext`); Codex edited `src/client.js` (use `resp.hasNext`). Actual git changes matched ownership. `integrate --check`: api test ok, web test ok, contract ok, legacy-api unchanged, PASS. User checkouts: 0 changes. Writers ran sequentially (`max_workers=1`) in isolated worktrees. |
-| Intentional conflict (fake writers) | `fusion conflicts api-hasnext api-other` → overlapping `src/handler.js`, patches do not apply together (exit 1). Web-only change → contract test fails ("web reads hasNext but api does not produce it"). |
-
-## M3 live proof: interrupt after edit, restart under the other provider (2026-12-14)
+## M3 live proof: interrupt after edit, restart under the other provider
 
 | Step | Result | Mode |
 |---|---|---|
-| Claude lead (headless, native config) fixes `src/paginate.js` and calls `fusion_checkpoint(owns, next_action)` | Checkpoint `cp-8c0cd2020c7b`, `apiKeySource=none` | automatic |
-| Lead process group SIGKILLed right after the checkpoint ack, before any test (Bash was not allowed) | lead exit -9 at 10.7 s | simulated crash (harness) |
-| `fusion handoff --to codex --print` | drift none. Applied: `src/paginate.js` (do not re-apply). Preserve: `docs/notes.md`, `scratch.txt`, … Next: "run node --test once". 3,196 B, no transcript | automatic |
-| Codex lead (headless) receives the handoff on stdin | Inspected `git status`/`git diff`, re-hashed the file (matched), **no file changes**, ran `node --test` **once**: 2/2 pass | automatic, plus user-assisted piping (`--print \| codex exec -`) |
-| Verification | edited-file sha256 unchanged, `(page - 1)` appears exactly once, unrelated files byte-identical | verified |
+| Claude lead fixes `src/paginate.js` and calls `fusion_checkpoint(owns, next_action)` | checkpoint `cp-8c0cd2020c7b`, `apiKeySource=none` | automatic |
+| Lead process group SIGKILLed right after the checkpoint ack, before any test | exit -9 at 10.7 s | simulated crash (harness) |
+| `fusion handoff --to codex --print` | drift none; applied `src/paginate.js` (do not re-apply); preserve `docs/notes.md`, `scratch.txt`; next: "run node --test once"; 3,196 B, no transcript | automatic |
+| Codex lead receives the handoff on stdin | inspected the diff, re-hashed the file (matched), **no file changes**, ran `node --test` **once**: 2/2 pass | automatic, plus user-assisted piping |
+| Verification | edited-file sha256 unchanged, fix present exactly once, unrelated files byte-identical | verified |
 
-Note: the operator ran `node --test` once by hand after the crash to inspect the state. It is read-only and outside Fusion's knowledge.
+The operator ran `node --test` once by hand after the crash to inspect the state. It is read-only and outside Fusion's knowledge.
 
-Native features retained by **leads**: CLAUDE.md, user hooks, plugins and MCP servers (Claude init listed them); Codex user config, AGENTS.md lookup and sandbox. **Isolated workers** lose skills, hooks and CLAUDE.md by design (ADR-005).
+## M4 live proof
 
-## Next
+| Scenario | Result |
+|---|---|
+| `fusion debate "Compare cursor pagination and viewport loading…" --settle "<offset benchmark>"` | 4 subscription calls; blind proposals ran **in parallel** from one frozen packet; 57.9 s. Both found the off-by-one bug and the per-call dataset rebuild. The critique round preserved real disagreements: cursor-for-speed vs parallel offset/bulk, and an unsupported "10×" claim. `--settle` exit 0 (in-memory timing only; no network claim). No winner picked. |
+| Typed change across repos: api (Claude) and web (Codex) in separate Fusion worktrees | Actual git changes matched ownership. `integrate --check`: api test ok, web test ok, contract ok, legacy-api unchanged. User checkouts: 0 changes. Writers ran sequentially (`max_workers=1`). |
+| Intentional conflict (fake writers) | Detected: overlapping `src/handler.js`, patches don't apply together. A web-only change fails the contract test. |
 
-1. M4: review `--base`, debate, worktrees, parallel/conflict detection, multi-repo fixture.
-2. M6: UX (`tasks --watch`, `usage`, `data export/delete`), benchmarks, packaging, clean-install test, final docs.
+## M6 live proof: spec scenario 2 (queue-worker review)
+
+`fusion delegate --to codex --read-only` on `fixtures/make-queue-fixture.sh` (a BullMQ-style sync worker), asking for reproducible evidence: 42.9 s. Codex returned 5 findings, all with verified references:
+1. a duplicate CRM write on retry;
+2. a double-counted counter after a partial commit;
+3. a lost update in the read-modify-write;
+4. job-ID reuse;
+5. no stalled-job recovery.
+
+**Independent verification:** the 4 reviewer-supplied tests for findings 1–4 were run locally against the unchanged code, and **all 4 fail**, confirming the findings (0 false positives among testable findings). Finding 5 was confirmed by inspection; its test needs an API that doesn't exist yet.
+
+## Spec §11 scenario coverage
+
+| # | Scenario | Status |
+|---|---|---|
+| 1 | Pagination bug in a synthetic 25,000-pin endpoint; first render vs total load kept separate | **live**: delegate (both providers), MCP leads, debate with settle measurement. No network or render latency inferred. |
+| 2 | Review a BullMQ-style sync worker; demand failing tests | **live**: 5 findings, 4 confirmed by failing tests |
+| 3 | Typed NestJS-style response and Angular-style consumer in separate repos; legacy unchanged; schema agreement | **live** (M4) |
+| 4 | Kill a worker after an edit, restart and hand off once; unknown billing, quota, revoked access, unavailable destination | **live** handoff (M3). Failure classes **simulated** with fakes (`TestFailureSimulations`, `TestUnavailableProvider`) |
+| 5 | Two agents active, request another: bounded concurrency, responsive cancel, no circular wait | **simulated**: `TestBoundedConcurrencyQueuesSecondTask`, `TestCancelQueuedTask`, recursion refusal tests, 50-cancel benchmark (0 orphans) |
+| — | Baseline comparison against the existing Codex plugin | **not run.** It needs interactive `/codex:review` sessions and extra subscription runs; the budget went to Fusion's own proofs. Competitor scores are documentation-based (ADR-001). |
+
+## Definition of done
+
+- [x] Every in-scope requirement is implemented or explicitly descoped with a reason. Descopes:
+  - Bubble Tea TUI (ADR-011)
+  - Gemini CLI (ADR-012)
+  - local models (ADR-012)
+  - P2 providers
+  - Codex app-server `turn/interrupt` (ADR-010)
+  - plugin baseline benchmark (above)
+  - named recipes: the existing commands cover PR review (`review`), bug repro (`delegate` + `debate --settle`), architecture comparison (`debate`) and multi-repo migration (`worktree` + `integrate --check`); untrusted project recipes add risk without a measured need
+- [x] The full test suite passes (`make gate`: gofmt, vet, staticcheck, test, race; `make fuzz`).
+- [x] The CLI installs and runs from a clean environment (`scripts/clean-install-test.sh`: PASS).
+- [x] The docs match the code: README, ARCHITECTURE, DECISIONS, PLAN, HANDOFF, BENCHMARKS, ADDING_A_PROVIDER.
+
+## Completion report
+
+- **Works now:**
+  - Claude↔Codex delegation in **both directions**, both from the shell and in-session via MCP, with automatic, verified, structured findings.
+  - Checkpoint and handoff across providers without repeating edits.
+  - Blind debate.
+  - Review against a base.
+  - Worktree-isolated parallel writes with conflict and contract checks.
+  - Durable tasks with cancel and resume.
+  - Usage and quota visibility; data export and delete.
+- **Needs manual interaction:**
+  - `fusion trust` (human-only, by design).
+  - Claude's one-time project MCP approval.
+  - Codex's per-call `fusion_delegate` approval (or an explicit per-invocation opt-in for headless use).
+  - Piping or `--exec` for a cross-provider handoff.
+- **Simulated (not live):** quota exhaustion, revoked auth, unknown billing, paid overage, context overflow, unavailable binary, bounded-concurrency contention, and the agy and DeepSeek routes.
+- **Separate billing required:** DeepSeek (metered API), and any OpenAI/Anthropic API-key route. Purchased Codex credits are blocked by default.
+- **Unresolved risks:**
+  - B1: org policy for automating a Team seat.
+  - B6: OpenAI ToU interpretation.
+  - Codex app-server is experimental (schema drift).
+  - Claude's announced `--bare` default for `-p` (preflight would block rather than silently bill).
+  - Codex's read-only sandbox allows reads elsewhere (disclosed).
+- **Delegation result:** Claude→Codex worked live and automatically (via MCP and the CLI). Codex→Claude worked live and automatically after ADR-014; its first attempt was blocked by Codex's MCP approval policy. Leads kept their native CLAUDE.md, hooks, plugins, MCP servers, AGENTS.md and sandbox. Isolated workers deliberately drop skills, hooks and instructions.
+- **Single highest-value next improvement:** a `fusion` skill or slash command, generated per CLI by `fusion setup`. It would let the user say "/fusion review" in either lead, and remove the need to name `fusion_delegate` in prompts.
 
 ## Live-run budget (user-approved: ~10 short runs per CLI, synthetic fixture only)
 
 | CLI | Used | Runs |
 |---|---|---|
 | Claude | 9 | P2, P3 probes; M1 delegate; M2 headless lead; M2 worker; M3 interrupted lead; M4 debate ×2; M4 api writer |
-| Codex | 8 inference + 2 non-inference | P4 probe; M2 CLI delegate; M2 lead ×2 (one blocked by approval); M3 handoff lead; M4 debate ×2; M4 web writer; P1 and `doctor` account reads |
+| Codex | 9 inference + 2 non-inference | P4 probe; M2 CLI delegate; M2 lead ×2 (one blocked by approval); M3 handoff lead; M4 debate ×2; M4 web writer; M6 queue review; P1 and `doctor` account reads |
 
-Observed quota (provider-reported, 2026-12-14 ~17:10 local): Claude five_hour 59%. Codex 5h 28% before the M2 runs.
+Last observed quota (provider-reported): Claude five_hour 59% (~17:10); Codex 5h 33% / weekly 5% (17:40).
 
 ## Blockers / assumptions
 
 | # | Item | Assumption made / path chosen |
 |---|---|---|
-| B1 | Claude account is a **Team** seat (ADR-004). The org's acceptable-use policy on automation is unverified. | Proceeding. Org overage is disabled. **User should confirm the org permits this.** |
+| B1 | Claude account is a **Team** seat (ADR-004). The org's acceptable-use policy on automation is unverified. | Proceeding. Org overage is disabled (`org_level_disabled`). **User should confirm the org permits this.** |
 | B6 | OpenAI ToU "programmatic extraction" clause vs Codex docs that list `codex exec` for Plus. | Permitted with residual risk for local, personal, private-repo use (feasibility §3). **User accepts the residual risk.** |
-| B9 | `agy` login and eligibility unknown; AI-credit setting unreadable. | Adapter built and contract-tested (M5), disabled. A live run needs the user to log in to agy, set AI credits to "Never", set `[agy] enabled=true, overage_disabled_attested=true`, and approve one run. |
-| B12 | No DeepSeek key or account (metered). | Endpoint built and contract-tested (M5), disabled. A live run needs a key, `profile="metered"`, caps and dated prices. |
+| B9 | `agy` login unknown; AI-credit setting unreadable. | Adapter built and contract-tested, disabled. A live run needs agy login, AI credits set to "Never", `[agy] enabled=true, overage_disabled_attested=true`, and approval. |
+| B12 | No DeepSeek key (metered). | Endpoint built and contract-tested, disabled. A live run needs a key, `profile="metered"`, caps and dated prices. |
 | B11 | No local model runtime. | Descoped (ADR-012). |
 | A1 | The user will maintain Go. | Assumed (ADR-002). |
-| A2 | Fusion writes `~/.config/fusion` and `~/.local/state/fusion` (its own dirs). The M2 live proof trusted 3 scratchpad fixture dirs there. | Removable with `fusion trust --remove` or by deleting the dirs. |
+| A2 | Fusion writes only its own dirs (`~/.config/fusion`, `~/.local/state/fusion`). The live proofs trusted several scratchpad fixture dirs there. | Removable with `fusion trust --remove` or by deleting the dirs. |
+| L1 | Linux binaries are cross-built (static ELF, arm64 and amd64) but not executed. | Documented as unverified. |
 
 ## Last verified state
 
-- Commit: `git log -1` ("M5: optional agy and DeepSeek providers, metered ledger, usage").
-- Commands (go1.27.5 darwin/arm64), all passing:
+- Commit: `git log -1` ("M6: UX, benchmarks, packaging, clean install, final docs").
+- Commands (go1.27.5 darwin/arm64, 2026-12-14), all passing:
   ```
-  gofmt -l .                       # no output
-  go vet ./...                     # ok
-  go test -count=1 ./...           # ok: checkpoint cli config controller findings handoff mcpserver packet policy proc provider/agy provider/claude provider/codex provider/deepseek redact store task workspace
-  go test -race -count=1 ./...     # ok (same); found and fixed 2 real bugs: stderr write race, queued-cancel state
-  .toolchain/bin/staticcheck ./... # ok
+  make gate          # gofmt clean; go vet ok; staticcheck ok; go test ./... ok (19 pkgs); go test -race ./... ok (19 pkgs)
+  make fuzz          # FuzzTerminal, FuzzParse, FuzzParseSelector, FuzzLines: 10s each, ok
+  make release       # dist/fusion-*-{darwin-arm64,linux-arm64,linux-amd64} + SHA256SUMS
+  make install-test  # scripts/clean-install-test.sh: PASS
+  make bench         # see docs/BENCHMARKS.md
   ```
-- Manual: `fusion doctor` (online) → codex `plan=plus credits=false 5h=28%`; `fusion setup --write`; `fusion trust --allow claude,codex`; the live runs in the table above.
+- Race detector history: found and fixed 2 real bugs (a stderr write race, and the queued-cancel state).

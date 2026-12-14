@@ -1,5 +1,12 @@
 # Fusion plan
 
+> **Status (2026-12-14): M1–M6 complete and verified.** See PROGRESS.md for evidence and HANDOFF.md for next improvements.
+>
+> Deviations from this plan, as executed:
+> - The task store and state machine landed in M2, earlier than planned, because MCP async handles needed durability.
+> - Generic write delegation and the usage ledger moved into M4 and M5.
+> - Recipes (M6) were **not** implemented. The underlying commands (`review`, `debate`, `handoff`, `integrate --check`) cover the four named workflows directly, and project-supplied recipes would be an untrusted-input surface with no measured need. Descoped, with the rationale in PROGRESS.
+
 Each milestone ships a usable vertical slice. Don't start milestone N+1 while N fails verification.
 
 **Standard verification for every milestone ("the gate"):**
